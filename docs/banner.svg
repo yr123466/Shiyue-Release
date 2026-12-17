@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="340" viewBox="0 0 1100 340">
+<defs><clipPath id="book"><rect width="177" height="251" rx="8"/></clipPath></defs>
+<rect width="1100" height="340" fill="#f5f2e7" rx="20"/>
+<g fill="#164e42" font-family="serif"><text x="72" y="89" font-size="27" letter-spacing="6">拾阅</text>
+<text x="72" y="182" font-size="48">拾起一本书，接着上次读。</text>
+<text x="74" y="255" font-family="sans-serif" letter-spacing="4" font-size="17">iPhone  /  iPad　 ·　 iOS 17+</text></g>
+<g transform="translate(838,24) rotate(13)"><rect width="177" height="251" rx="8" fill="#aa573e"/><rect x="8" width="2" height="251" fill="#843c29"/></g>
+<g transform="translate(726,68) rotate(-10)" clip-path="url(#book)"><rect width="177" height="251" fill="#17594b"/><circle cx="132" cy="112" r="15" fill="#f7d494"/>
+<g stroke="#eadab3" fill="none" opacity=".75"><path d="M-20 216 Q65 138 190 142"/><path d="M-20 224 Q65 146 190 150"/><path d="M-20 232 Q65 154 190 158"/><path d="M-20 240 Q65 162 190 166"/><path d="M-20 248 Q65 170 190 174"/><path d="M-20 256 Q65 178 190 182"/><path d="M-20 264 Q65 186 190 190"/><path d="M-20 272 Q65 194 190 198"/><path d="M-20 280 Q65 202 190 206"/><path d="M-20 288 Q65 210 190 214"/><path d="M-20 296 Q65 218 190 222"/><path d="M-20 304 Q65 226 190 230"/></g>
+<rect x="8" width="2" height="251" fill="#104d40"/><text x="24" y="51" fill="#fff2d9" font-size="24" font-family="serif" letter-spacing="5">渡口来信</text></g></svg>

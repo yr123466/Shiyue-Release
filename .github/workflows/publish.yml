@@ -1,31 +1,25 @@
-name: Publish Shiyue
+name: Verify Shiyue
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/publish.yml', 'site/**', 'release/**']
+    paths: ['.github/workflows/publish.yml', 'docs/**', 'release/**']
   workflow_dispatch:
 permissions: {}
 jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Publish verified binary
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Check website files
         run: |
           set -eu
           file=Shiyue-1.0.0-b6-unsigned.ipa
-          if ! gh release view v1.0.0-b6 >/dev/null 2>&1; then
-            gh api "repos/$GITHUB_REPOSITORY/git/blobs/b8714315de188b331db6bf1205789a0e67567cfc" -H "Accept: application/vnd.github.raw+json" > "$file"
-            echo "5ba45a80f802c552b9f071033dbb26cf4940ec0f03006a4c348b46bf1dd1edbe  $file" > "$file.sha256"
-            sha256sum -c "$file.sha256"
-            gh release create v1.0.0-b6 "$file" "$file.sha256" --title "拾阅 1.0.0 · 构建 6" --notes-file release/notes.md --target "$GITHUB_SHA"
-          fi
+          test -s docs/index.html
+          test -s docs/banner.svg
       - name: Check public updates without credentials
         run: |
           set -eu
@@ -37,24 +31,3 @@ jobs:
             sleep 8
           done
           exit 1
-  website:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/configure-pages@v5
-        with:
-          enablement: true
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-      - uses: actions/deploy-pages@v4
-        id: deployment
