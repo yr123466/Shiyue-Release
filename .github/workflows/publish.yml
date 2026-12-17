@@ -1,0 +1,60 @@
+name: Publish Shiyue
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish.yml', 'site/**', 'release/**']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Publish verified binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          file=Shiyue-1.0.0-b6-unsigned.ipa
+          if ! gh release view v1.0.0-b6 >/dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/blobs/b8714315de188b331db6bf1205789a0e67567cfc" -H "Accept: application/vnd.github.raw+json" > "$file"
+            echo "5ba45a80f802c552b9f071033dbb26cf4940ec0f03006a4c348b46bf1dd1edbe  $file" > "$file.sha256"
+            sha256sum -c "$file.sha256"
+            gh release create v1.0.0-b6 "$file" "$file.sha256" --title "拾阅 1.0.0 · 构建 6" --notes-file release/notes.md --target "$GITHUB_SHA"
+          fi
+      - name: Check public updates without credentials
+        run: |
+          set -eu
+          for i in {1..8}; do
+            if curl -fsSL "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest" | jq -e '.tag_name, (.assets | map(.name)), ((.tag_name|test("^v[0-9]+[.][0-9]+[.][0-9]+-b[0-9]+$")) and any(.assets[]; .name|endswith(".ipa")))'; then
+              curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0-b6/Shiyue-1.0.0-b6-unsigned.ipa" | sha256sum | grep '^5ba45a80f802c552b9f071033dbb26cf4940ec0f03006a4c348b46bf1dd1edbe'
+              exit 0
+            fi
+            sleep 8
+          done
+          exit 1
+  website:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment
