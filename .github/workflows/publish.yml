@@ -3,31 +3,45 @@ on:
   push:
     branches: [main]
     paths: ['.github/workflows/publish.yml', 'docs/**', 'release/**']
+  release:
+    types: [published]
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Check website files
+      - name: Check site files
         run: |
-          set -eu
-          file=Shiyue-1.0.0-b6-unsigned.ipa
           test -s docs/index.html
           test -s docs/banner.svg
-      - name: Check public updates without credentials
+      - name: Verify anonymous update and IPA checksum
         run: |
-          set -eu
-          for i in {1..8}; do
-            if curl -fsSL "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest" | jq -e '.tag_name, (.assets | map(.name)), ((.tag_name|test("^v[0-9]+[.][0-9]+[.][0-9]+-b[0-9]+$")) and any(.assets[]; .name|endswith(".ipa")))'; then
-              curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0-b6/Shiyue-1.0.0-b6-unsigned.ipa" | sha256sum | grep '^5ba45a80f802c552b9f071033dbb26cf4940ec0f03006a4c348b46bf1dd1edbe'
-              exit 0
+          set -euo pipefail
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download"
+          for i in {1..10}; do
+            if curl -fsSL "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest" -o latest.json && jq -e '.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+-b[0-9]+$")' latest.json; then
+              tag=$(jq -r .tag_name latest.json)
+              file="Shiyue-${tag#v}-unsigned.ipa"
+              if jq -e --arg f "$file" '[.assets[].name] | (index($f)!=null and index($f+".sha256")!=null)' latest.json; then
+                echo "Checking $tag"
+                curl --retry 3 -fsSL "$base/$tag/$file" -o "$file"
+                curl --retry 3 -fsSL "$base/$tag/$file.sha256" -o checksum
+                digest=$(awk 'NR==1{print $1}' checksum)
+                [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+                echo "$digest  $file" | sha256sum -c -
+                unzip -tq "$file"
+                exit 0
+              fi
             fi
-            sleep 8
+            sleep 6
           done
           exit 1
+      - name: Check custom domain
+        continue-on-error: true
+        run: |
+          curl --max-time 20 -fsSL https://yd.69yr.cn/ | grep -q '拾阅'
