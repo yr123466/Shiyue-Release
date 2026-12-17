@@ -33,6 +33,7 @@ jobs:
                 curl --retry 3 -fsSL "$base/$tag/$file.sha256" -o checksum
                 digest=$(awk 'NR==1{print $1}' checksum)
                 [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+                echo "SHA256 $digest"
                 echo "$digest  $file" | sha256sum -c -
                 unzip -tq "$file"
                 exit 0
@@ -44,4 +45,5 @@ jobs:
       - name: Check custom domain
         continue-on-error: true
         run: |
-          curl --max-time 20 -fsSL https://yd.69yr.cn/ | grep -q '拾阅'
+          dig +short yd.69yr.cn CNAME
+          curl --retry 2 --max-time 20 -fsSL https://yd.69yr.cn/ | grep -q '拾阅'
