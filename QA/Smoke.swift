@@ -129,12 +129,35 @@ final class Smoke: XCTestCase {
             }
             control.tap()
         }
-        func named(_ title:String) -> XCUIElement {
-            app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@",title)).firstMatch
+        let files = app.collectionViews["File View"].firstMatch
+        func document(_ prefix:String) -> XCUIElement {
+            files.cells.matching(NSPredicate(format:"label BEGINSWITH %@",prefix)).firstMatch
+        }
+        func openDocument(_ cell:XCUIElement, expecting title:String) throws {
+            XCTAssertTrue(cell.waitForExistence(timeout:30))
+            XCTAssertTrue(cell.wait(for:\.isHittable,toEqual:true,timeout:12))
+            // In icon view the cell center falls between the thumbnail and its caption.
+            // Hit the file thumbnail, not the editable name or the app behind Files.
+            for _ in 0..<3 {
+                if !files.exists { break }
+                let icon = cell.images.firstMatch
+                if icon.exists && !icon.frame.isEmpty {
+                    icon.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
+                } else {
+                    let fraction:CGFloat = cell.frame.height > 100 ? 0.25 : 0.5
+                    cell.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:fraction)).tap()
+                }
+                if app.buttons[title].firstMatch.waitForExistence(timeout:6) { return }
+                guard files.exists else { break }
+                for label in ["Open","打开"] {
+                    let button = app.buttons[label].firstMatch
+                    if button.exists && button.isHittable && button.isEnabled { button.tap(); return }
+                }
+            }
         }
         try press("导入书籍")
         try press("local.single")
-        let txt = named("LocalReaderQA")
+        let txt = document("LocalReaderQA")
         if !txt.waitForExistence(timeout:10) {
             print(app.debugDescription.prefix(5000))
             for label in ["Browse","浏览","On My iPhone","我的 iPhone","拾阅","Shiyue"] {
@@ -144,17 +167,7 @@ final class Smoke: XCTestCase {
             }
         }
         shot("07-SystemPicker")
-        guard txt.waitForExistence(timeout:8), txt.isHittable else {
-            print(app.debugDescription.prefix(7000))
-            throw NSError(domain:"Cannot select fixture in Files",code:1)
-        }
-        txt.tap()
-        if !app.buttons["返回书库"].waitForExistence(timeout:4) {
-            if txt.exists && txt.isHittable { txt.tap(); Thread.sleep(forTimeInterval:2) }
-            for label in ["Open","打开"] where app.buttons[label].firstMatch.exists {
-                app.buttons[label].firstMatch.tap()
-            }
-        }
+        try openDocument(txt,expecting:"返回书库")
         try press("返回书库")
         let imported = app.buttons.matching(NSPredicate(format:"label CONTAINS 'LocalReaderQA'")).firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout:12))
@@ -182,19 +195,10 @@ final class Smoke: XCTestCase {
         try press("保存")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label ENDSWITH %@",".shiyue")).firstMatch.waitForExistence(timeout:15))
         try press("从文件恢复")
-        // The settings list stays in the accessibility tree behind the document picker.
-        let files = app.collectionViews["File View"].firstMatch
-        let picked = files.cells.matching(NSPredicate(format:"label CONTAINS %@", "拾阅备份-")).firstMatch
+        let picked = document("拾阅备份-")
         XCTAssertTrue(picked.waitForExistence(timeout:30))
-        XCTAssertTrue(picked.wait(for:\.isHittable,toEqual:true,timeout:10))
         shot("11-BackupPicker")
-        picked.tap()
-        if !app.buttons["合并恢复"].waitForExistence(timeout:8), files.exists {
-            if picked.exists && picked.isHittable { picked.tap() }
-            for label in ["打开","Open"] where app.buttons[label].firstMatch.exists {
-                app.buttons[label].firstMatch.tap()
-            }
-        }
+        try openDocument(picked,expecting:"合并恢复")
         try press("合并恢复")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "已恢复，书库中有")).firstMatch.waitForExistence(timeout:12))
         shot("12-Restored")
