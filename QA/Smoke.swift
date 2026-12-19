@@ -1,0 +1,234 @@
+import XCTest
+
+final class Smoke: XCTestCase {
+    func testReaderJourney() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-autoUpdates","NO"]
+        app.launch()
+        func capture(_ name: String) {
+            Thread.sleep(forTimeInterval:0.75)
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func tap(_ text: String) throws {
+            let button = app.buttons[text].firstMatch
+            guard button.waitForExistence(timeout:8) else {
+                capture("failure")
+                print(app.debugDescription.prefix(5000))
+                throw NSError(domain:"Missing button " + text,code:1)
+            }
+            button.tap()
+        }
+        let addButton = app.buttons["导入书籍"].firstMatch
+        XCTAssertTrue(addButton.waitForExistence(timeout:30))
+        capture("01-Shelf")
+        try tap("书库")
+        XCTAssertTrue(app.buttons["未读"].firstMatch.waitForExistence(timeout:8))
+        capture("01-Library")
+        try tap("阅读")
+        try tap("导入书籍")
+        XCTAssertTrue(app.buttons["关闭"].waitForExistence(timeout:8))
+        capture("02-Import")
+        for provider in ["百度网盘","阿里云盘","夸克网盘","WebDAV"] {
+            let matches = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@",provider))
+            XCTAssertTrue(matches.firstMatch.exists,provider)
+        }
+        try tap("关闭")
+        let book = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "渡口来信")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout:8))
+        book.tap()
+        XCTAssertTrue(app.buttons["退出阅读"].waitForExistence(timeout:10))
+        capture("03-Reader")
+        try tap("添加书签")
+        XCTAssertTrue(app.buttons["移除书签"].waitForExistence(timeout:5))
+        try tap("下一页")
+        XCTAssertTrue(app.staticTexts["第二章 一张船票"].waitForExistence(timeout:8))
+        capture("04-Next")
+        try tap("退出阅读")
+        XCTAssertTrue(book.waitForExistence(timeout:10))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(book.waitForExistence(timeout:15))
+        book.tap()
+        XCTAssertTrue(app.staticTexts["第二章 一张船票"].waitForExistence(timeout:10))
+        try tap("上一页")
+        XCTAssertTrue(app.buttons["移除书签"].waitForExistence(timeout:8))
+        try tap("排版")
+        XCTAssertTrue(app.buttons["完成"].waitForExistence(timeout:8))
+        capture("05-Type")
+        try tap("完成")
+        try tap("退出阅读")
+        try tap("设置")
+        capture("06-Settings")
+        try tap("备份与恢复")
+        try tap("保存备份到本机")
+        try tap("保存")
+        let backup = app.buttons.matching(NSPredicate(format:"label ENDSWITH %@",".shiyue")).firstMatch
+        XCTAssertTrue(backup.waitForExistence(timeout:10))
+        let rows = app.buttons.matching(NSPredicate(format:"label ENDSWITH %@",".shiyue"))
+        let before = rows.count
+        let selected = backup.label
+        backup.tap()
+        try tap("取消")
+        XCTAssertEqual(rows.count,before)
+        backup.tap()
+        try tap("合并恢复")
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "已恢复")).firstMatch.waitForExistence(timeout:12))
+        capture("07-Restored")
+        try tap("好")
+        XCTAssertEqual(rows.count,before)
+        let control = app.buttons["备份操作"].firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout:8))
+        control.tap()
+        try tap("删除备份")
+        try tap("取消")
+        XCTAssertEqual(rows.count,before)
+        control.tap()
+        try tap("删除备份")
+        try tap("删除")
+        XCTAssertTrue(app.buttons[selected].firstMatch.waitForNonExistence(timeout:8))
+        XCTAssertEqual(rows.count,before-1)
+        capture("08-Deleted")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.swipeUp()
+        try tap("作者与致谢")
+        for name in ["亦然","ℳ꧔ꦿ 悟静 ꧔ꦿ᭄ℳ","亦安知"] {
+            XCTAssertTrue(app.staticTexts[name].firstMatch.waitForExistence(timeout:8))
+        }
+        XCTAssertTrue(app.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "问题反馈")).firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching:.any).matching(NSPredicate(format:"label MATCHES %@",".*[0-9]{8,}.*")).firstMatch.exists)
+        capture("09-Credits")
+        try tap("赞赏拾阅")
+        XCTAssertTrue(app.staticTexts["谢谢你喜欢拾阅"].waitForExistence(timeout:8))
+        capture("10-Thanks")
+    }
+
+    func testSystemPickerAndSharedFolder() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-autoUpdates","NO"]
+        app.launch()
+        func shot(_ name:String) {
+            Thread.sleep(forTimeInterval:1)
+            let image = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        func press(_ title:String) throws {
+            let control = app.buttons[title].firstMatch
+            guard control.waitForExistence(timeout:18) else {
+                shot("Missing-" + title)
+                print(app.debugDescription.prefix(7000))
+                throw NSError(domain:"Button unavailable " + title,code:1)
+            }
+            control.tap()
+        }
+        func named(_ title:String) -> XCUIElement {
+            app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS %@",title)).firstMatch
+        }
+        try press("导入书籍")
+        try press("local.single")
+        let txt = named("LocalReaderQA")
+        if !txt.waitForExistence(timeout:10) {
+            print(app.debugDescription.prefix(5000))
+            for label in ["Browse","浏览","On My iPhone","我的 iPhone","拾阅","Shiyue"] {
+                if txt.exists { break }
+                let node = app.descendants(matching:.any).matching(NSPredicate(format:"label == %@",label)).firstMatch
+                if node.waitForExistence(timeout:1), node.isHittable { node.tap(); Thread.sleep(forTimeInterval:1) }
+            }
+        }
+        shot("07-SystemPicker")
+        guard txt.waitForExistence(timeout:8), txt.isHittable else {
+            print(app.debugDescription.prefix(7000))
+            throw NSError(domain:"Cannot select fixture in Files",code:1)
+        }
+        txt.tap()
+        if !app.buttons["返回书库"].waitForExistence(timeout:4) {
+            if txt.exists && txt.isHittable { txt.tap(); Thread.sleep(forTimeInterval:2) }
+            for label in ["Open","打开"] where app.buttons[label].firstMatch.exists {
+                app.buttons[label].firstMatch.tap()
+            }
+        }
+        try press("返回书库")
+        let imported = app.buttons.matching(NSPredicate(format:"label CONTAINS 'LocalReaderQA'")).firstMatch
+        XCTAssertTrue(imported.waitForExistence(timeout:12))
+        imported.tap()
+        XCTAssertTrue(app.staticTexts["第一章 你好"].waitForExistence(timeout:10))
+        shot("08-ImportedText")
+        try press("退出阅读")
+        try press("导入书籍")
+        try press("local.inbox")
+        XCTAssertTrue(app.buttons["返回书库"].waitForExistence(timeout:20))
+        shot("09-SharedFolder")
+        try press("返回书库")
+        for title in ["潮汐","notes","letter"] {
+            let book = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", title)).firstMatch
+            XCTAssertTrue(book.waitForExistence(timeout:12),title)
+        }
+        let epub = app.buttons.matching(NSPredicate(format:"label CONTAINS '潮汐'")).firstMatch
+        epub.tap()
+        XCTAssertTrue(app.staticTexts["清晨"].waitForExistence(timeout:10))
+        shot("10-ImportedEPUB")
+        try press("退出阅读")
+        try press("设置")
+        try press("备份与恢复")
+        try press("保存备份到本机")
+        try press("保存")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label ENDSWITH %@",".shiyue")).firstMatch.waitForExistence(timeout:15))
+        try press("从文件恢复")
+        // The settings list stays in the accessibility tree behind the document picker.
+        let files = app.collectionViews["File View"].firstMatch
+        let picked = files.cells.matching(NSPredicate(format:"label CONTAINS %@", "拾阅备份-")).firstMatch
+        XCTAssertTrue(picked.waitForExistence(timeout:30))
+        XCTAssertTrue(picked.wait(for:\.isHittable,toEqual:true,timeout:10))
+        shot("11-BackupPicker")
+        picked.tap()
+        if !app.buttons["合并恢复"].waitForExistence(timeout:8), files.exists {
+            if picked.exists && picked.isHittable { picked.tap() }
+            for label in ["打开","Open"] where app.buttons[label].firstMatch.exists {
+                app.buttons[label].firstMatch.tap()
+            }
+        }
+        try press("合并恢复")
+        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "已恢复")).firstMatch.waitForExistence(timeout:12))
+        shot("12-Restored")
+    }
+
+    func testUpdateReminder() throws {
+        continueAfterFailure = false
+        // The simulator bundle is build 1. This integration check exercises the real public release.
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-autoUpdates","YES","-deferredUntil","0"]
+        app.launch()
+        let later = app.buttons["稍后"].firstMatch
+        if !later.waitForExistence(timeout:27) {
+            app.tabBars.buttons["设置"].firstMatch.tap()
+            app.buttons["检查更新"].firstMatch.tap()
+            let failed = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "检查失败")).firstMatch
+            if failed.waitForExistence(timeout:3) { throw XCTSkip(failed.label) }
+            XCTFail("公开库已有比模拟器更新的构建，未出现更新弹窗")
+            return
+        }
+        let download = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "下载 IPA")).firstMatch
+        XCTAssertTrue(download.isHittable)
+        let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        shot.name = "Update"
+        shot.lifetime = .keepAlways
+        add(shot)
+        later.tap()
+        XCTAssertTrue(later.waitForNonExistence(timeout:5))
+        app.tabBars.buttons["设置"].firstMatch.tap()
+        let updates = app.buttons["检查更新"].firstMatch
+        XCTAssertTrue(updates.waitForExistence(timeout:8))
+        updates.tap()
+        let check = app.buttons["立即检查更新"].firstMatch
+        XCTAssertTrue(check.waitForExistence(timeout:8))
+        check.tap()
+        XCTAssertTrue(later.waitForExistence(timeout:22))
+        later.tap()
+    }
+}

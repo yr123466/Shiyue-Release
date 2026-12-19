@@ -1,0 +1,106 @@
+name: Shiyue IPA
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Shiyue/**'
+      - 'Shiyue.xcodeproj/**'
+      - 'Tests/**'
+      - 'QA/Fixtures.py'
+      - 'Package.swift'
+      - 'ci/**'
+      - 'VERSION'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 将未签名 IPA 发布到本仓库 Releases
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: shiyue-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.info.outputs.version }}
+      number: ${{ steps.info.outputs.number }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set build number following the existing releases
+        id: info
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          number=$((12 + GITHUB_RUN_NUMBER))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "BUILD_NUMBER=$number" >> "$GITHUB_ENV"
+      - name: Test the reader, import, backup and updates
+        run: |
+          xcodebuild -version
+          python3 QA/Fixtures.py
+          swift test --jobs 4
+      - name: Build unsigned IPA and check its version and checksum
+        env:
+          SHIYUE_FEEDBACK_EMAIL: ${{ vars.SHIYUE_FEEDBACK_EMAIL }}
+        run: bash ci/build.sh unsigned
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Shiyue-IPA-b${{ steps.info.outputs.number }}
+          path: |
+            dist/*.ipa
+            dist/*.ipa.sha256
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'yr123466/Shiyue-Release' &&
+      ((github.event_name == 'push' && !contains(github.event.head_commit.message, '[build only]')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      BUILD_NUMBER: ${{ needs.build.outputs.number }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Shiyue-IPA-b${{ needs.build.outputs.number }}
+          path: dist
+      - name: Publish new builds without replacing a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION-b$BUILD_NUMBER"
+          file="Shiyue-$VERSION-b$BUILD_NUMBER-unsigned.ipa"
+          (cd dist && sha256sum -c "$file.sha256")
+          current="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')"
+          [[ "$current" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-b([0-9]+)$ ]]
+          if (( BUILD_NUMBER <= BASH_REMATCH[1] )); then
+            echo "Build $BUILD_NUMBER is already published or superseded."
+            exit 0
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "拾阅 $VERSION · 构建 $BUILD_NUMBER" --notes-file release/notes.md \
+            --latest "dist/$file" "dist/$file.sha256"
+          bash ci/verify-release.sh "$tag"

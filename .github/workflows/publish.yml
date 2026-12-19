@@ -10,6 +10,7 @@ permissions:
   contents: read
 jobs:
   verify:
+    if: github.event.repository.private == false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -20,28 +21,7 @@ jobs:
           test -s docs/index.html
           test -s docs/banner.svg
       - name: Verify anonymous update and IPA checksum
-        run: |
-          set -euo pipefail
-          base="https://github.com/$GITHUB_REPOSITORY/releases/download"
-          for i in {1..10}; do
-            if curl -fsSL "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/latest" -o latest.json && jq -e '.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+-b[0-9]+$")' latest.json; then
-              tag=$(jq -r .tag_name latest.json)
-              file="Shiyue-${tag#v}-unsigned.ipa"
-              if jq -e --arg f "$file" '[.assets[].name] | (index($f)!=null and index($f+".sha256")!=null)' latest.json; then
-                echo "Checking $tag"
-                curl --retry 3 -fsSL "$base/$tag/$file" -o "$file"
-                curl --retry 3 -fsSL "$base/$tag/$file.sha256" -o checksum
-                digest=$(awk 'NR==1{print $1}' checksum)
-                [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-                echo "SHA256 $digest"
-                echo "$digest  $file" | sha256sum -c -
-                unzip -tq "$file"
-                exit 0
-              fi
-            fi
-            sleep 6
-          done
-          exit 1
+        run: bash ci/verify-release.sh
       - name: Check custom domain
         continue-on-error: true
         run: |

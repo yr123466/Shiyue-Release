@@ -1,0 +1,73 @@
+name: Simulator UI
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 模拟器宿主镜像
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
+  push:
+    branches: [main]
+    paths: ['QA/**', '.github/workflows/preview.yml']
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.event.repository.private == false
+    runs-on: ${{ inputs.image == 'macos-15' && 'macos-15' || 'macos-26' }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Boot iPhone and prepare UI tests
+        run: |
+          python3 QA/Fixtures.py
+          swift ci/Icon.swift
+          python3 QA/project.py
+          xcrun simctl list devices available -j > devices.json
+          id="$(python3 - <<'PY'
+          import json,subprocess
+          sdk = tuple(map(int,subprocess.check_output(['xcrun','--sdk','iphonesimulator','--show-sdk-version']).decode().strip().split('.')[:2]))
+          choices = []
+          for runtime,devices in json.load(open('devices.json'))['devices'].items():
+              if '.iOS-' not in runtime: continue
+              version = tuple(map(int,runtime.split('.iOS-')[1].split('-')[:2]))
+              for device in devices:
+                  name = device['name']
+                  if version <= sdk and name.startswith('iPhone'):
+                      choices.append((version, name in ('iPhone 16 Pro','iPhone 17 Pro'),name,device['udid']))
+          print(max(choices)[-1])
+          PY
+          )"
+          echo "DEVICE=$id" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep -F "$id"
+          xcrun simctl boot "$id" || xcrun simctl bootstatus "$id" -b
+      - name: Compile UI tests and prepare local documents
+        run: |
+          opts=(-project Smoke.xcodeproj -scheme Shiyue -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -derivedDataPath "$PWD/DerivedData")
+          xcodebuild -quiet build-for-testing "${opts[@]}"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" "$PWD/DerivedData/Build/Products/Debug-iphonesimulator/Shiyue.app"
+          sandbox="$(xcrun simctl get_app_container "$DEVICE" com.yr123466.Shiyue data)"
+          mkdir -p "$sandbox/Documents"
+          cp Tests/Fixtures/gb.txt "$sandbox/Documents/LocalReaderQA.txt"
+          cp Tests/Fixtures/book.epub Tests/Fixtures/letter.docx Tests/Fixtures/notes.pdf "$sandbox/Documents/"
+      - name: Verify reading, backup restore and live update dialog
+        run: |
+          opts=(-project Smoke.xcodeproj -scheme Shiyue -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -derivedDataPath "$PWD/DerivedData")
+          xcodebuild test-without-building "${opts[@]}" -resultBundlePath "$PWD/Results.xcresult"
+      - name: Collect simulator screenshots
+        if: always()
+        run: |
+          xcrun xcresulttool get test-results summary --path Results.xcresult || true
+          xcrun xcresulttool export attachments --path Results.xcresult --output-path screens || true
+          mkdir -p screens
+          if [[ -n "$DEVICE" ]]; then xcrun simctl io "$DEVICE" screenshot screens/end.png || true; fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Shiyue-Simulator
+          path: screens/
+          retention-days: 7
