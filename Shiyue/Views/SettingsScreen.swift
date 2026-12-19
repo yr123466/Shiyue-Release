@@ -120,7 +120,6 @@ private struct BackupPreferences: View {
     @State private var info = ""
     @AppStorage("dailyBackup") private var dailyBackup = false
     @State private var localFiles:[URL] = []
-    @State private var pendingPick:URL?
     @State private var removal:URL?
     @State private var confirmSave = false
     @Environment(\.scenePhase) private var phase
@@ -202,7 +201,8 @@ private struct BackupPreferences: View {
             .onChange(of:phase) { _,state in
                 if state == .active { refreshFiles(); store.refreshHistory() }
             }
-            .disabled(store.busy)
+            .disabled(store.busy || restoreFile != nil || !info.isEmpty)
+            .safeAreaInset(edge:.bottom,spacing:0) { restorePanel }
             .alert("删除这份备份？",isPresented:Binding(get:{ removal != nil },set:{ if !$0 { removal = nil } }),presenting:removal) { url in
                 Button("取消",role:.cancel) {}
                 Button("删除",role:.destructive) {
@@ -211,32 +211,59 @@ private struct BackupPreferences: View {
                     refreshFiles()
                 }
             } message: { url in Text(url.lastPathComponent + "\n只删除这份文件，不影响书库和其他备份。删除后无法撤销。") }
-            .alert("恢复这份备份？",isPresented:Binding(get:{ restoreFile != nil },set:{ if !$0 { restoreFile = nil } }),presenting:restoreFile) { url in
-                Button("取消",role:.cancel) {}
-                Button("合并恢复") {
-                    Task {
-                        do {
-                            try await store.restore(url)
-                            info = "已恢复，书库中有 \(store.shelf.books.count) 本书。"
-                        } catch { info = error.localizedDescription }
-                    }
-                }.disabled(store.syncing)
-            } message: { url in Text(url.lastPathComponent + "\n保留其他书籍，同书使用备份资料和规则，按最新修改合并进度与书签，恢复排版。") }
-            .sheet(isPresented:$picking,onDismiss:{
-                restoreFile = pendingPick
-                pendingPick = nil
-            }) {
+            .sheet(isPresented:$picking) {
                 SystemPicker(multiple:false,backup:true) { urls in
-                    pendingPick = urls.first
+                    // Store the selection in the page itself, even if UIKit dismisses the sheet first.
+                    if let url = urls.first { restoreFile = url }
                     picking = false
                 }.ignoresSafeArea()
             }
             .sheet(item:$export) { item in
                 ExportPicker(file:item.url).onDisappear { try? FileManager.default.removeItem(at:item.url) }
             }
-            .alert("拾阅",isPresented:Binding(get:{!info.isEmpty},set:{if !$0 {info = ""}})) {
-                Button("好") {}
-            } message: { Text(info) }
+    }
+
+    @ViewBuilder private var restorePanel:some View {
+        if let url = restoreFile {
+            VStack(alignment:.leading,spacing:12) {
+                Text("恢复这份备份？").font(.headline)
+                Text(url.lastPathComponent).font(.subheadline).lineLimit(2).truncationMode(.middle)
+                Text("保留其他书籍，合并进度和书签。同书的资料、净化规则和排版使用备份内容。")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                HStack(spacing:14) {
+                    Button("取消",role:.cancel) { restoreFile = nil }
+                        .buttonStyle(.bordered)
+                    Spacer(minLength:0)
+                    Button("合并恢复") { confirmRestore(url) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(store.busy || store.syncing || store.archiving)
+                }.controlSize(.large)
+            }
+            .padding(20).frame(maxWidth:.infinity,alignment:.leading)
+            .background(.regularMaterial).overlay(alignment:.top) { Divider() }
+        } else if !info.isEmpty {
+            VStack(alignment:.leading,spacing:12) {
+                Text(info).font(.body).fixedSize(horizontal:false,vertical:true)
+                Button { info = "" } label: {
+                    Text("好").frame(maxWidth:.infinity)
+                }.buttonStyle(.borderedProminent).controlSize(.large)
+            }
+            .padding(20).frame(maxWidth:.infinity,alignment:.leading)
+            .background(.regularMaterial).overlay(alignment:.top) { Divider() }
+        }
+    }
+
+    private func confirmRestore(_ url:URL) {
+        guard restoreFile == url,!store.busy,!store.syncing,!store.archiving else { return }
+        restoreFile = nil
+        Task {
+            do {
+                try await store.restore(url)
+                refreshFiles()
+                store.refreshHistory()
+                info = "已恢复，书库中有 \(store.shelf.books.count) 本书。"
+            } catch { info = error.localizedDescription }
+        }
     }
 }
 

@@ -76,12 +76,14 @@ final class Smoke: XCTestCase {
         XCTAssertEqual(rows.count,before)
         backup.tap()
         try tap("合并恢复")
-        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "已恢复")).firstMatch.waitForExistence(timeout:12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "已恢复，书库中有")).firstMatch.waitForExistence(timeout:12))
         capture("07-Restored")
         try tap("好")
+        XCTAssertTrue(app.buttons["好"].firstMatch.waitForNonExistence(timeout:8))
         XCTAssertEqual(rows.count,before)
         let control = app.buttons["备份操作"].firstMatch
         XCTAssertTrue(control.waitForExistence(timeout:8))
+        XCTAssertTrue(control.wait(for:\.isHittable,toEqual:true,timeout:8))
         control.tap()
         try tap("删除备份")
         try tap("取消")
@@ -194,8 +196,10 @@ final class Smoke: XCTestCase {
             }
         }
         try press("合并恢复")
-        XCTAssertTrue(app.alerts.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "已恢复")).firstMatch.waitForExistence(timeout:12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "已恢复，书库中有")).firstMatch.waitForExistence(timeout:12))
         shot("12-Restored")
+        try press("好")
+        XCTAssertTrue(app.buttons["好"].firstMatch.waitForNonExistence(timeout:8))
     }
 
     func testUpdateReminder() throws {
