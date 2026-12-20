@@ -310,20 +310,29 @@ extension Smoke {
         XCTAssertFalse(page(1).exists)
         try press("收起摘抄")
         XCTAssertTrue(page(1).waitForExistence(timeout:10))
-        page(0).coordinate(withNormalizedOffset:CGVector(dx:0.4,dy:0.29)).press(forDuration:1.15)
-        capture("iPad-Selection")
-        let save = app.descendants(matching:.any).matching(NSPredicate(format:"label == '摘抄' AND (elementType == %d OR elementType == %d)",XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue)).firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout:10))
-        save.tap()
+        // The iPad tab bar also exposes a hidden button named 摘抄. Only
+        // a menu item in the active UITextView can capture the selected text.
+        func selectText(_ command:String, y:CGFloat, screenshot:String) throws {
+            let item = app.descendants(matching:.menuItem).matching(NSPredicate(format:"label == %@", command)).firstMatch
+            for x:CGFloat in [0.30,0.21,0.36] {
+                let point = page(0).coordinate(withNormalizedOffset:CGVector(dx:x,dy:y))
+                point.press(forDuration:1.25)
+                if item.waitForExistence(timeout:4),item.isHittable {
+                    capture(screenshot)
+                    item.tap()
+                    return
+                }
+            }
+            capture("missing-" + command)
+            throw NSError(domain:"Missing selection menu " + command,code:3)
+        }
+        try selectText("摘抄",y:0.114,screenshot:"iPad-Selection")
         try press("本书摘抄")
         XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
         capture("iPad-Saved")
         try press("收起摘抄")
         XCTAssertTrue(page(1).waitForExistence(timeout:10))
-        page(0).coordinate(withNormalizedOffset:CGVector(dx:0.43,dy:0.65)).press(forDuration:1.15)
-        let expand = app.descendants(matching:.any).matching(NSPredicate(format:"label == '跨页选文'")).firstMatch
-        XCTAssertTrue(expand.waitForExistence(timeout:8))
-        expand.tap()
+        try selectText("跨页选文",y:0.588,screenshot:"iPad-Selection2")
         try press("延至下页")
         capture("iPad-Extended")
         try press("reader.saveExpanded")
@@ -338,13 +347,16 @@ extension Smoke {
         capture("iPad-Narrate")
         try press("完成")
         try press("退出阅读")
-        try press("摘抄")
+        let notebookTab = app.buttons["摘抄"].firstMatch
+        XCTAssertTrue(notebookTab.waitForExistence(timeout:12))
+        notebookTab.tap()
         XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
         XCTAssertEqual(app.buttons.matching(identifier:"摘抄操作").count,2)
         capture("iPad-Notebook")
         app.terminate()
         app.launch()
-        try press("摘抄")
+        XCTAssertTrue(notebookTab.waitForExistence(timeout:12))
+        notebookTab.tap()
         XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
         XCTAssertEqual(app.buttons.matching(identifier:"摘抄操作").count,2)
     }
