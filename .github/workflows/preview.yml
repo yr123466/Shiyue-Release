@@ -49,12 +49,13 @@ jobs:
           )"
           echo "DEVICE=$id" >> "$GITHUB_ENV"
           xcrun simctl list devices available | grep -F "$id"
-          xcrun simctl boot "$id" || xcrun simctl bootstatus "$id" -b
+          # A cold simulator can be listed by simctl several minutes before
+          # Xcode accepts its destination. Wait for the actual boot milestone.
+          xcrun simctl bootstatus "$id" -b
       - name: Compile UI tests and prepare local documents
         run: |
-          opts=(-project Smoke.xcodeproj -scheme Shiyue -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -derivedDataPath "$PWD/DerivedData")
-          xcodebuild -quiet build-for-testing "${opts[@]}"
-          xcrun simctl bootstatus "$DEVICE" -b
+          opts=(-project Smoke.xcodeproj -scheme Shiyue -configuration Debug -destination-timeout 300 -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -derivedDataPath "$PWD/DerivedData")
+          xcodebuild -quiet build-for-testing "${opts[@]}" COMPILER_INDEX_STORE_ENABLE=NO
           xcrun simctl install "$DEVICE" "$PWD/DerivedData/Build/Products/Debug-iphonesimulator/Shiyue.app"
           sandbox="$(xcrun simctl get_app_container "$DEVICE" com.yr123466.Shiyue data)"
           mkdir -p "$sandbox/Documents"
@@ -66,7 +67,7 @@ jobs:
           cp Tests/Fixtures/book.epub Tests/Fixtures/letter.docx Tests/Fixtures/notes.pdf "$sandbox/Documents/"
       - name: Verify reading, backup restore and live update dialog
         run: |
-          opts=(-project Smoke.xcodeproj -scheme Shiyue -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -derivedDataPath "$PWD/DerivedData")
+          opts=(-project Smoke.xcodeproj -scheme Shiyue -configuration Debug -destination-timeout 300 -destination "platform=iOS Simulator,id=$DEVICE" -parallel-testing-enabled NO -derivedDataPath "$PWD/DerivedData")
           if [[ "$FORM" == iPad ]]; then
             opts+=(-only-testing:SmokeTests/Smoke/testTabletReading)
           else
