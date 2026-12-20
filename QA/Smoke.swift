@@ -108,6 +108,31 @@ final class Smoke: XCTestCase {
         capture("10-Thanks")
     }
 
+    func testReadingStatistics() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-autoUpdates","NO"]
+        app.launch()
+        let me = app.tabBars.buttons["我的"].firstMatch
+        XCTAssertTrue(me.waitForExistence(timeout:25))
+        me.tap()
+        let stats = app.buttons.matching(NSPredicate(format:"label CONTAINS '阅读统计'")).firstMatch
+        XCTAssertTrue(stats.waitForExistence(timeout:15))
+        stats.tap()
+        XCTAssertTrue(app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS '今日阅读'")).firstMatch.waitForExistence(timeout:15))
+        let week = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        week.name = "Reading-Week"
+        week.lifetime = .keepAlways
+        add(week)
+        let month = app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS '阅读日历'")).firstMatch
+        if !month.exists || !month.isHittable { app.swipeUp() }
+        XCTAssertTrue(month.waitForExistence(timeout:10))
+        let calendar = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        calendar.name = "Reading-Month"
+        calendar.lifetime = .keepAlways
+        add(calendar)
+    }
+
     func testSystemPickerAndSharedFolder() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -133,17 +158,27 @@ final class Smoke: XCTestCase {
         func document(_ prefix:String) -> XCUIElement {
             files.cells.matching(NSPredicate(format:"label BEGINSWITH %@",prefix)).firstMatch
         }
-        func openDocument(_ cell:XCUIElement, expecting title:String) throws {
+        func openDocument(_ cell:XCUIElement, expecting title:String, reopen:String) throws {
             XCTAssertTrue(cell.waitForExistence(timeout:30))
             XCTAssertTrue(cell.wait(for:\.isHittable,toEqual:true,timeout:12))
             // In icon view the cell center falls between the thumbnail and its caption.
             // Hit the file thumbnail, not the editable name or the app behind Files.
             for attempt in 0..<3 {
                 if !files.exists { break }
-                let icon = cell.images.firstMatch
                 if attempt == 2 {
-                    cell.doubleTap()
-                } else if attempt == 1 {
+                    // The system picker runs out of process. Recreate it when
+                    // it stays on the same folder after two file selections.
+                    shot("Picker-Retry-" + title)
+                    let cancel = app.buttons.matching(NSPredicate(format:"label == '取消' OR label == 'Cancel'")).firstMatch
+                    XCTAssertTrue(cancel.waitForExistence(timeout:5))
+                    cancel.tap()
+                    XCTAssertTrue(files.waitForNonExistence(timeout:10))
+                    try press(reopen)
+                    XCTAssertTrue(cell.waitForExistence(timeout:30))
+                    XCTAssertTrue(cell.wait(for:\.isHittable,toEqual:true,timeout:12))
+                }
+                let icon = cell.images.firstMatch
+                if attempt == 1 {
                     // Use screen coordinates if Files has rebuilt the thumbnail
                     // while XCUI was resolving the accessibility hierarchy.
                     let bounds = cell.frame
@@ -175,7 +210,7 @@ final class Smoke: XCTestCase {
             }
         }
         shot("07-SystemPicker")
-        try openDocument(txt,expecting:"返回书库")
+        try openDocument(txt,expecting:"返回书库",reopen:"local.single")
         try press("返回书库")
         let imported = app.buttons.matching(NSPredicate(format:"label CONTAINS 'LocalReaderQA'")).firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout:12))
@@ -206,7 +241,7 @@ final class Smoke: XCTestCase {
         let picked = document("拾阅备份-")
         XCTAssertTrue(picked.waitForExistence(timeout:30))
         shot("11-BackupPicker")
-        try openDocument(picked,expecting:"合并恢复")
+        try openDocument(picked,expecting:"合并恢复",reopen:"从文件恢复")
         try press("合并恢复")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "已恢复，书库中有")).firstMatch.waitForExistence(timeout:12))
         shot("12-Restored")
