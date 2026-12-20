@@ -138,10 +138,18 @@ final class Smoke: XCTestCase {
             XCTAssertTrue(cell.wait(for:\.isHittable,toEqual:true,timeout:12))
             // In icon view the cell center falls between the thumbnail and its caption.
             // Hit the file thumbnail, not the editable name or the app behind Files.
-            for _ in 0..<3 {
+            for attempt in 0..<3 {
                 if !files.exists { break }
                 let icon = cell.images.firstMatch
-                if icon.exists && !icon.frame.isEmpty {
+                if attempt == 2 {
+                    cell.doubleTap()
+                } else if attempt == 1 {
+                    // Use screen coordinates if Files has rebuilt the thumbnail
+                    // while XCUI was resolving the accessibility hierarchy.
+                    let bounds = cell.frame
+                    let y = bounds.height > 100 ? bounds.minY + 0.28 * bounds.height : bounds.midY
+                    app.coordinate(withNormalizedOffset:.zero).withOffset(CGVector(dx:bounds.midX,dy:y)).tap()
+                } else if icon.exists && !icon.frame.isEmpty {
                     icon.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5)).tap()
                 } else {
                     let fraction:CGFloat = cell.frame.height > 100 ? 0.25 : 0.5
@@ -318,7 +326,8 @@ extension Smoke {
         expand.tap()
         try press("延至下页")
         capture("iPad-Extended")
-        try press("摘抄")
+        try press("reader.saveExpanded")
+        XCTAssertTrue(app.buttons["reader.saveExpanded"].waitForNonExistence(timeout:8))
         try press("本书摘抄")
         XCTAssertTrue(app.buttons["收起摘抄"].waitForExistence(timeout:8))
         capture("iPad-Notes")
@@ -331,6 +340,12 @@ extension Smoke {
         try press("退出阅读")
         try press("摘抄")
         XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
+        XCTAssertEqual(app.buttons.matching(identifier:"摘抄操作").count,2)
         capture("iPad-Notebook")
+        app.terminate()
+        app.launch()
+        try press("摘抄")
+        XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
+        XCTAssertEqual(app.buttons.matching(identifier:"摘抄操作").count,2)
     }
 }

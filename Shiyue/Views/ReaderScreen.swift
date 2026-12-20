@@ -31,7 +31,6 @@ struct ReaderScreen: View {
     @State private var selected:Passage?
     @State private var extended = NSRange()
     @State private var expanding:PageLayout?
-    @State private var afterExpansion:(SelectionAction, NSRange)?
     @State private var translate = false
     @State private var translationText = ""
     @State private var toast = ""
@@ -125,7 +124,7 @@ struct ReaderScreen: View {
         }
         .onChange(of:speaker.cue) { _, cue in follow(cue) }
         .onChange(of:rules) { _,_ in speaker.stop() }
-        .sheet(item:$panel,onDismiss:finishExpansion) { current in sheet(current) }
+        .sheet(item:$panel,onDismiss:{ expanding = nil }) { current in sheet(current) }
         .systemTranslation($translate,text:translationText)
         .alert("朗读提示",isPresented:Binding(get:{speaker.failure != nil},set:{ if !$0 { speaker.failure = nil } })) {
             Button("好") {}
@@ -159,7 +158,11 @@ struct ReaderScreen: View {
         case .share: if let selected { QuoteShare(passage:selected) }
         case .narration:
             NarrationSettings(speaker:speaker) { listen(from:target) }.presentationDetents([.medium,.large])
-        case .expand: if let expanding { expandedView(expanding) }
+        case .expand:
+            if let expanding {
+                ExpandedPassage(book:entry.book, title:chapters[expanding.request.chapter].title,
+                                layout:expanding, range:extended) { toast = "已存入摘抄本" }
+            }
         }
     }
 
@@ -410,36 +413,6 @@ struct ReaderScreen: View {
             panel = .expand
         }
     }
-    private func expandedView(_ source:PageLayout) -> some View {
-        NavigationStack {
-            VStack(spacing:0) {
-                ExtendedSelection(layout:source,range:$extended)
-                Divider()
-                HStack {
-                    Button("延至下页") {
-                        let n = source.page(at:max(0,NSMaxRange(extended)-1))
-                        let edge = NSMaxRange(source.range(min(n+1,source.count-1)))
-                        extended = NSRange(location:extended.location,length:edge-extended.location)
-                    }.disabled(extended.location == NSNotFound || NSMaxRange(extended) >= source.attributed.length)
-                    Spacer()
-                    Button("笔记") { afterExpansion = (.note,extended); panel = nil }.disabled(extended.length == 0)
-                    Button("翻译") { afterExpansion = (.translate,extended); panel = nil }.disabled(extended.length == 0)
-                    Button("摘抄") { afterExpansion = (.capture(.highlight,.yellow),extended); panel = nil }
-                        .buttonStyle(.borderedProminent).disabled(extended.length == 0)
-                }.padding()
-            }
-            .navigationTitle("跨页选文").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("取消") { panel = nil } } }
-        }.presentationDetents([.large])
-    }
-    private func finishExpansion() {
-        guard let expanded = expanding else { return }
-        expanding = nil
-        if let next = afterExpansion {
-            afterExpansion = nil
-            handle(next.0,range:next.1,in:expanded)
-        }
-    }
     private func listen(from place:Place) {
         controls = true
         speaker.start(document:entry.doc,at:place,cleanup:rules,minutes:UserDefaults.standard.integer(forKey:"speechSleep"))
@@ -472,5 +445,80 @@ struct ReaderScreen: View {
         guard !Task.isCancelled else { return }
         lengths = result
         total = result.last ?? 0
+    }
+}
+
+// Own the range for the lifetime of this sheet. Persist it before dismissing,
+// so a change of first responder or a reflow cannot invalidate the selection.
+private struct ExpandedPassage:View {
+    let book:Book
+    let title:String
+    let layout:PageLayout
+    @State var range:NSRange
+    let didSave:()->Void
+    @EnvironmentObject private var store:Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var editor:Passage?
+    @State private var translating = false
+    @State private var translationText = ""
+    @State private var problem = ""
+
+    private var valid:Bool {
+        range.location >= 0 && range.location < layout.attributed.length &&
+            range.length > 0 && range.length <= layout.attributed.length - range.location
+    }
+    private func withSelection(_ perform:(Passage)->Void) {
+        guard valid, let item = Passage(book:book,chapter:layout.request.chapter,title:title,
+                                        text:layout.rendered,range:range) else {
+            problem = "请选择正文中的文字。"
+            return
+        }
+        perform(item)
+    }
+    private func advance() {
+        guard valid else { return }
+        let page = layout.page(at:NSMaxRange(range)-1)
+        let end = NSMaxRange(layout.range(min(page+1,layout.count-1)))
+        guard end > range.location else { return }
+        range = NSRange(location:range.location,length:end-range.location)
+    }
+    private func capture() {
+        withSelection { item in
+            do {
+                try store.editNotebook { try $0.save(item) }
+                didSave()
+                dismiss()
+            } catch { problem = error.localizedDescription }
+        }
+    }
+    var body:some View {
+        if let editor {
+            PassageEditor(draft:editor)
+        } else {
+            NavigationStack {
+                VStack(spacing:0) {
+                    ExtendedSelection(layout:layout,range:$range)
+                    Divider()
+                    HStack(spacing:14) {
+                        Button("延至下页",action:advance)
+                            .disabled(!valid || NSMaxRange(range) >= layout.attributed.length)
+                        Spacer(minLength:0)
+                        Button("笔记") { withSelection { editor = $0 } }
+                        if #available(iOS 17.4, *) {
+                            Button("翻译") { withSelection { translationText = $0.quote; translating = true } }
+                        }
+                        Button("摘抄",action:capture)
+                            .accessibilityIdentifier("reader.saveExpanded")
+                            .buttonStyle(.borderedProminent)
+                    }.padding().disabled(!valid)
+                }
+                .navigationTitle("跨页选文").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.cancellationAction) { Button("取消") { dismiss() } } }
+                .alert("无法处理选文",isPresented:Binding(get:{ !problem.isEmpty },set:{ if !$0 { problem = "" } })) {
+                    Button("好") {}
+                } message: { Text(problem) }
+                .systemTranslation($translating,text:translationText)
+            }.presentationDetents([.large])
+        }
     }
 }
