@@ -49,7 +49,7 @@
 
 显示版本由 [VERSION](VERSION) 固定为 **1.0.0**。日常修复不修改它。只有确认大版本更新才同步修改 VERSION 和 Xcode 中的 MARKETING_VERSION。公开仓库从构建 12 之后接续，Actions 使用工作流运行序号加 12 作为 CFBundleVersion，发布标签格式为 `v1.0.0-b123`。重试同一次运行沿用原构建号，如需新构建请重新发起工作流。
 
-「设置 → 软件更新」检查公开仓库的最新正式发行。默认启动检查，回到前台间隔至少 6 小时检查一次。发现更新会显示内容和直接下载入口，阅读期间等回到书库再提示。稍后提醒只对当前构建有效，24 小时后可重新提醒，手动检查不受限制。
+「设置 → 软件更新」优先读取最新正式发布附带的 [update.json](https://github.com/yr123466/Shiyue-Release/releases/latest/download/update.json)。清单缺失或无效时，使用 GitHub Releases API 再查一次。清单只提供版本、说明、文件名和大小，下载链接由客户端按仓库和版本生成。默认启动检查，回到前台间隔至少 6 小时检查一次。发现更新会显示内容和直接下载入口，阅读期间等回到书库再提示。稍后提醒只对当前构建有效，24 小时后可重新提醒，手动检查不受限制。
 
 [公开发布页](https://github.com/yr123466/Shiyue-Release/releases/latest) 无需 GitHub 令牌。仅在 iOS 17.0.0 提供 TrollStore URL Scheme 跳转入口，其他设备提供 IPA 下载和发布说明。更新前建议导出备份。
 

@@ -77,17 +77,25 @@ struct UpdateClient {
         try await fetch(token:token,installed:installed)?.version
     }
     func fetch(token:String = "",installed:AppVersion = .current) async throws -> ReaderRelease? {
-        struct Release: Decodable {
-            struct Asset: Decodable { let name:String; let size:Int64?; let state:String? }
-            let tag_name:String
-            let assets:[Asset]
-            let body:String?
-            let draft:Bool?
-            let prerelease:Bool?
-        }
         guard repo.range(of: #"^[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*$"#, options:.regularExpression) != nil,
               let url = URL(string:"https://api.github.com/repos/\(repo)/releases/latest") else {
             throw ReaderError("GitHub 仓库配置有误。")
+        }
+        // Public release assets are available without API credentials or an API quota.
+        // Never send a token to the download endpoint or to a redirect destination.
+        if token.trimmed.isEmpty {
+            let link = releases.appendingPathComponent("download").appendingPathComponent("update.json")
+            var request = URLRequest(url:link,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
+            request.setValue("Shiyue-iOS/\(installed.label)",forHTTPHeaderField:"User-Agent")
+            do {
+                let manifest = try await http.send(request,limit:65_536,follow:true)
+                return try parse(manifest.success(),installed:installed,manifest:true)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Older releases have no manifest. One API request also covers an unavailable CDN.
+                try Task.checkCancellation()
+            }
         }
         var r = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:15)
         r.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept")
@@ -99,10 +107,30 @@ struct UpdateClient {
         case 404: throw ReaderError("暂未找到公开版本。")
         default: break
         }
-        let release = try JSONDecoder().decode(Release.self,from:reply.success())
+        return try parse(reply.success(),installed:installed,manifest:false)
+    }
+
+    private func parse(_ data:Data,installed:AppVersion,manifest:Bool) throws -> ReaderRelease? {
+        struct Release: Decodable {
+            struct Asset: Decodable { let name:String; let size:Int64?; let state:String? }
+            let schema:Int?
+            let repository:String?
+            let tag_name:String
+            let assets:[Asset]
+            let body:String?
+            let draft:Bool?
+            let prerelease:Bool?
+        }
+        let release = try JSONDecoder().decode(Release.self,from:data)
         guard release.draft != true,release.prerelease != true,
               let version = AppVersion(tag:release.tag_name),version.tag == release.tag_name else {
             throw ReaderError("未找到有效的正式发布版本。")
+        }
+        if manifest {
+            let expected = "Shiyue-\(version.label)-b\(version.build)-unsigned.ipa"
+            guard release.schema == 1,release.repository == repo,release.assets.count == 1,
+                  let asset = release.assets.first,asset.name == expected,asset.state == "uploaded",
+                  (asset.size ?? 0) > 0 else { throw ReaderError("更新清单与发布文件不一致。") }
         }
         guard version > installed else { return nil }
         // Only open the fixed repository's own release. Never follow arbitrary asset or notes URLs.

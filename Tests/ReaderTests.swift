@@ -344,9 +344,12 @@ extension ReaderTests {
         let old = try XCTUnwrap(AppVersion(tag:"v1.0.0-b11"))
         let data = #"{"tag_name":"v1.0.0-b12","body":"说明\n\n- 新书库\n- 更新提示","assets":[{"name":"Shiyue-1.0.0-b12-unsigned.ipa.sha256"},{"name":"Shiyue-1.0.0-b12-unsigned.ipa","size":123456,"state":"uploaded","browser_download_url":"https://example.com/not-trusted.ipa"}]}"#
         let mock = Mock([data])
+        mock.replies.insert(Reply(status:404,data:Data()),at:0)
         let api = UpdateClient(repo:"owner/Shiyue-Release",http:mock)
         let result = try await api.fetch(installed:old)
         let item = try XCTUnwrap(result)
+        XCTAssertEqual(mock.redirects,[true,false])
+        XCTAssertEqual(mock.requests.last?.url?.host,"api.github.com")
         XCTAssertEqual(item.headline(installed:old),"拾阅 1.0.0 有更新")
         XCTAssertEqual(item.comparison(installed:old),"当前构建 11  →  新构建 12")
         XCTAssertEqual(item.headline(installed:AppVersion("0.9.0",build:99)!),"发现新版本 1.0.0")
@@ -368,10 +371,47 @@ extension ReaderTests {
             #"{"tag_name":"v1.0.0-b2","assets":[{"name":"file.zip"}]}"#
         ] {
             do {
-                _ = try await UpdateClient(repo:"owner/repo",http:Mock([json])).fetch(installed:old)
+                _ = try await UpdateClient(repo:"owner/repo",http:Mock([json])).fetch(token:"test",installed:old)
                 XCTFail("Unusable download accepted")
             } catch is ReaderError { }
         }
+    }
+    private var sampleManifest:String {
+        #"{"schema":1,"repository":"owner/repo","tag_name":"v1.0.0-b15","body":"- 更新提示","assets":[{"name":"Shiyue-1.0.0-b15-unsigned.ipa","size":47000,"state":"uploaded","browser_download_url":"https://example.com/other.ipa"}]}"#
+    }
+    func testPublicManifestSkipsAPIAndChecksBuild() async throws {
+        let mock = Mock([sampleManifest,sampleManifest])
+        let client = UpdateClient(repo:"owner/repo",http:mock)
+        let result = try await client.fetch(installed:AppVersion("1.0.0",build:14)!)
+        let next = try XCTUnwrap(result)
+        XCTAssertEqual(next.build,15)
+        XCTAssertEqual(next.changes,["更新提示"])
+        XCTAssertEqual(next.ipa.absoluteString,"https://github.com/owner/repo/releases/download/v1.0.0-b15/Shiyue-1.0.0-b15-unsigned.ipa")
+        let latest = try await client.fetch(installed:next.version)
+        XCTAssertNil(latest)
+        XCTAssertEqual(mock.redirects,[true,true])
+        for request in mock.requests {
+            XCTAssertEqual(request.url?.absoluteString,"https://github.com/owner/repo/releases/latest/download/update.json")
+            XCTAssertNil(request.value(forHTTPHeaderField:"Authorization"))
+        }
+    }
+    func testBadManifestFallsBackToAPIOnce() async throws {
+        for example in ["<html/>",sampleManifest.replacingOccurrences(of:"owner/repo",with:"other/repo"),
+                        sampleManifest.replacingOccurrences(of:"47000",with:"0"),
+                        sampleManifest.replacingOccurrences(of:"-b15-unsigned.ipa",with:"-b2-unsigned.ipa")] {
+            let mock = Mock([example,#"{"tag_name":"v1.0.0-b12","assets":[{"name":"Shiyue.ipa"}]}"#])
+            let answer = try await UpdateClient(repo:"owner/repo",http:mock).fetch(installed:AppVersion("1.0.0",build:1)!)
+            XCTAssertEqual(answer?.build,12)
+            XCTAssertEqual(mock.redirects,[true,false])
+            XCTAssertEqual(mock.requests.last?.url?.host,"api.github.com")
+        }
+    }
+    func testTokenNeverSentToManifest() async throws {
+        let mock = Mock([sampleManifest])
+        _ = try await UpdateClient(repo:"owner/repo",http:mock).fetch(token:"test",installed:AppVersion("1.0.0",build:1)!)
+        XCTAssertEqual(mock.redirects,[false])
+        XCTAssertEqual(mock.requests.first?.url?.host,"api.github.com")
+        XCTAssertEqual(mock.requests.first?.value(forHTTPHeaderField:"Authorization"),"Bearer test")
     }
     func testAutomaticUpdatesAndLater() throws {
         let v = AppVersion("1.0.0",build:12)!

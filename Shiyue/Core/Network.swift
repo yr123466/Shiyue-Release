@@ -28,7 +28,7 @@ private final class RedirectGate: NSObject, URLSessionTaskDelegate, @unchecked S
     init(_ follow: Bool) { self.follow = follow }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        // Only an explicit book download may redirect. Strip credentials on every hop.
+        // Only explicit file downloads and public update manifests may redirect. Strip credentials on every hop.
         guard follow, request.url?.scheme == "https", request.url?.user == nil, request.url?.password == nil else { completionHandler(nil); return }
         var clean = request
         clean.setValue(nil, forHTTPHeaderField: "Authorization")
