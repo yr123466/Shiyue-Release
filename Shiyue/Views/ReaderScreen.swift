@@ -97,7 +97,7 @@ struct ReaderScreen: View {
                 }
             }.frame(width:bounds.size.width,height:bounds.size.height)
         }
-        .background { paper.ignoresSafeArea() }
+        .background { PaperBackground(theme:style.paper,base:paper).ignoresSafeArea() }
         .overlay(alignment:.bottom) { notification }
         .statusBarHidden(!controls)
         .persistentSystemOverlays(controls ? .automatic : .hidden)
@@ -173,6 +173,10 @@ struct ReaderScreen: View {
             let request = PageRequest(chapter:target.chapter,size:size,style:style,cleanup:rules,dark:scheme == .dark,
                                       fontFiles:store.fontFiles.map(\.id),columns:columns)
             ZStack {
+                // Margins and the gutter remain usable without intercepting UITextView touches.
+                Color.clear.contentShape(Rectangle()).onTapGesture { point in
+                    handleTap(point.x / max(1,proxy.size.width))
+                }
                 if !error.isEmpty {
                     Text(error).multilineTextAlignment(.center).padding()
                 } else if let layout,layout.request == request,layout.starts.indices.contains(page) {
@@ -184,8 +188,7 @@ struct ReaderScreen: View {
                             if page+1 < layout.count {
                                 column(layout,index:page+1,notes:notes,side:1,gutter:gutter,pair:true)
                             } else {
-                                Color.clear.frame(width:width,height:size.height).contentShape(Rectangle())
-                                    .onTapGesture { turn(1) }
+                                Color.clear.frame(width:width,height:size.height).allowsHitTesting(false)
                             }
                         }
                     }.overlay {
@@ -208,9 +211,7 @@ struct ReaderScreen: View {
             tap:{ x in
                 let point = x + CGFloat(side)*(size.width+gutter)
                 let fraction = point / (pair ? size.width*2+gutter : size.width)
-                let amount = (style.taps ?? .edges).turn(fraction:fraction,edge:style.edgeWidth ?? 0.27)
-                if amount != 0 { turn(amount) }
-                else { withAnimation(reduceMotion ? nil : .easeInOut(duration:0.16)) { controls.toggle() } }
+                handleTap(fraction)
             },turn:turn,scroll:{ index, end in
                 guard layout === self.layout else { return }
                 scrollEnd = end
@@ -221,8 +222,14 @@ struct ReaderScreen: View {
             .frame(width:size.width,height:size.height)
     }
 
+    private func handleTap(_ fraction:Double) {
+        let amount = (style.taps ?? .edges).turn(fraction:fraction,edge:style.edgeWidth ?? 0.27)
+        if amount != 0 { turn(amount) }
+        else { withAnimation(reduceMotion ? nil : .easeInOut(duration:0.16)) { controls.toggle() } }
+    }
     private var runningTitle:String {
-        let raw = chapters[target.chapter].title
+        let headingOnPage = page == 0 && layout?.request.chapter == target.chapter && layout?.showsChapterHeading == true
+        let raw = headingOnPage ? entry.book.title : chapters[target.chapter].title
         return raw.split(whereSeparator:\.isWhitespace).joined(separator:" ").nonempty(entry.book.title)
     }
     private func header(wide:Bool,split:Bool) -> some View {
@@ -271,7 +278,7 @@ struct ReaderScreen: View {
                     Text(numbers + " / \(layout.count)").accessibilityLabel("本节第 \(numbers) 页，共 \(layout.count) 页")
                 }
                 ProgressView(value:min(1,max(0,progress))).tint(ink.opacity(0.54))
-                Text(estimate).layoutPriority(-1)
+                if !estimate.isEmpty { Text(estimate).fixedSize(horizontal:true,vertical:false) }
                 Text(progress.formatted(.percent.precision(.fractionLength(1))))
             }.font(.caption2.monospacedDigit()).lineLimit(1).foregroundStyle(ink.opacity(0.67))
             HStack(spacing:0) {

@@ -82,15 +82,24 @@ struct SelectablePage: UIViewRepresentable {
         scrolling ? NSRange(location:0,length:layout.attributed.length) : layout.range(page)
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func sizeThatFits(_ proposal:ProposedViewSize,uiView:UITextView,context:Context) -> CGSize? {
+        layout.request.size
+    }
     func makeUIView(context:Context) -> UITextView {
         let storage = NSTextStorage()
         let manager = InkLayoutManager()
         storage.addLayoutManager(manager)
         let box = NSTextContainer(size:CGSize(width:layout.request.size.width,height:.greatestFiniteMagnitude))
         box.lineFragmentPadding = 0
-        box.widthTracksTextView = true
+        // An unscrollable UITextView advertises its unwrapped text as an intrinsic width.
+        // Lock the TextKit column to exactly the same width used to measure page breaks.
+        box.widthTracksTextView = false
+        box.heightTracksTextView = false
         manager.addTextContainer(box)
         let view = UITextView(frame:CGRect(origin:.zero,size:layout.request.size),textContainer:box)
+        view.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+        view.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
+        view.isScrollEnabled = true
         view.isEditable = false
         view.isSelectable = true
         view.textContainerInset = .zero
@@ -113,6 +122,8 @@ struct SelectablePage: UIViewRepresentable {
         c.displayed = source
         view.accessibilityIdentifier = "reader.page.\(scrolling ? 0 : page)"
         if refresh {
+            let size = CGSize(width:layout.request.size.width,height:CGFloat.greatestFiniteMagnitude)
+            if view.textContainer.size != size { view.textContainer.size = size }
             let fragment = layout.fragment(source)
             c.links.removeAll()
             for mark in marks.reversed() where mark.marking != .plain {
@@ -143,7 +154,8 @@ struct SelectablePage: UIViewRepresentable {
             view.showsVerticalScrollIndicator = scrolling
             view.layoutManager.ensureLayout(for:view.textContainer)
             // Leave a vertical escape for oversized glyphs in a custom font.
-            view.isScrollEnabled = scrolling || view.layoutManager.usedRect(for:view.textContainer).height > layout.request.size.height
+            view.bounces = scrolling
+            view.isDirectionalLockEnabled = true
             if !changed, previous.length > 0, NSMaxRange(previous) <= fragment.length { view.selectedRange = previous }
             else { view.selectedRange = NSRange(location:0,length:0) }
             view.setContentOffset(changed ? .zero : point,animated:false)
@@ -180,6 +192,11 @@ struct SelectablePage: UIViewRepresentable {
             }
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer) -> Bool { true }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,shouldReceive touch:UITouch) -> Bool {
+            // A tap that dismisses the system menu must not turn a page.
+            guard free else { return false }
+            return true
+        }
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             if gestureRecognizer is UISwipeGestureRecognizer && owner.layout.request.style.swipe == false { return false }
             return free
@@ -228,8 +245,9 @@ struct SelectablePage: UIViewRepresentable {
                 UIPasteboard.general.string = (textView.text as NSString).substring(with:range)
                 textView.selectedRange = NSRange(location:0,length:0)
             }
-            var actions:[UIMenuElement] = [item("摘抄","bookmark",.capture(.highlight,.yellow)),item("笔记","square.and.pencil",.note),
-                item("翻译","translate",.translate),copy,lines]
+            var actions:[UIMenuElement] = [item("摘抄","bookmark",.capture(.highlight,.yellow)),item("笔记","square.and.pencil",.note)]
+            if #available(iOS 17.4, *) { actions.append(item("翻译","translate",.translate)) }
+            actions += [copy,lines]
             if !owner.scrolling && owner.layout.count > 1 { actions.append(item("跨页选文","book.pages",.expand)) }
             actions += [item("查询","character.book.closed",.lookup),item("从这里朗读","speaker.wave.2",.listen),
                         item("分享卡片","square.and.arrow.up",.share)]

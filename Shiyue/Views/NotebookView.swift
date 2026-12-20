@@ -2,7 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private struct MarkdownFile:FileDocument {
-    static var readableContentTypes:[UTType] { [.plainText] }
+    static let format = UTType(filenameExtension:"md") ?? .plainText
+    static var readableContentTypes:[UTType] { [format] }
     var value:String
     init(_ value:String) { self.value = value }
     init(configuration:ReadConfiguration) throws {
@@ -28,6 +29,7 @@ struct NotebookView:View {
     @State private var deleting:Passage?
     @State private var sharing:Passage?
     @State private var exporting = false
+    @State private var exportFile:MarkdownFile?
     @State private var problem = ""
     private var all:[Passage] { store.shelf.notebook.list(bookID:bookID) }
     private var visible:[Passage] {
@@ -86,14 +88,18 @@ struct NotebookView:View {
                 Menu { filters } label: {
                     Image(systemName:filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }.accessibilityLabel("筛选摘抄").disabled(all.isEmpty)
-                Button { exporting = true } label: { Image(systemName:"square.and.arrow.up") }
+                Button {
+                    exportFile = MarkdownFile(results.map(\.markdown).joined(separator:"\n---\n\n"))
+                    exporting = true
+                } label: { Image(systemName:"square.and.arrow.up") }
                     .accessibilityLabel("导出 Markdown").disabled(results.isEmpty)
             }
         }
         .sheet(item:$editing) { item in PassageEditor(draft:item) }
         .sheet(item:$sharing) { item in QuoteShare(passage:item) }
-        .fileExporter(isPresented:$exporting,document:MarkdownFile(results.map(\.markdown).joined(separator:"\n---\n\n")),
-                      contentType:UTType(filenameExtension:"md") ?? .plainText,defaultFilename:"拾阅摘抄.md") { result in
+        .fileExporter(isPresented:$exporting,document:exportFile,
+                      contentType:MarkdownFile.format,defaultFilename:"拾阅摘抄.md") { result in
+            exportFile = nil
             if case .failure(let error) = result { problem = error.localizedDescription }
         }
         .confirmationDialog("删除这条摘抄及笔记？",isPresented:Binding(get:{deleting != nil},set:{if !$0 {deleting = nil}}),

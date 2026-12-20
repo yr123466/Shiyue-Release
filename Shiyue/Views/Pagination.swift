@@ -175,3 +175,30 @@ struct FontSample:UIViewRepresentable {
         v.accessibilityLabel = sample
     }
 }
+
+// Cache one tiny, low-contrast fibre tile. No effects or work on every turn.
+struct PaperBackground:View {
+    let theme:Paper
+    let base:Color
+    private static let grain:UIImage = {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        return UIGraphicsImageRenderer(size:CGSize(width:96,height:96),format:format).image { context in
+            let cg = context.cgContext
+            for _ in 0..<5200 {
+                let x = CGFloat.random(in:0..<96)
+                let y = CGFloat.random(in:0..<96)
+                cg.setFillColor(UIColor(white:Bool.random() ? 0 : 1,alpha:CGFloat.random(in:0.018...0.075)).cgColor)
+                cg.fill(CGRect(x:x,y:y,width:CGFloat.random(in:0.3...1.55),height:0.5))
+            }
+        }
+    }()
+    var body:some View {
+        base.overlay {
+            if theme == .paper || theme == .parchment {
+                Image(uiImage:Self.grain).resizable(resizingMode:.tile)
+                    .opacity(theme == .paper ? 0.6 : 0.95).accessibilityHidden(true)
+            }
+        }.allowsHitTesting(false)
+    }
+}
