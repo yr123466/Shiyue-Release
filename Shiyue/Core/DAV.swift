@@ -16,9 +16,17 @@ struct DAV {
               !account.user.contains(":"), !account.user.isEmpty else {
             throw ReaderError("请填写 HTTPS WebDAV 文件夹地址及用户名。")
         }
-        root = url.hasDirectoryPath ? url : url.appendingPathComponent("", isDirectory: true)
+        // Appending an empty directory component can add two slashes on Darwin.
+        // Keep the percent-encoded path intact and append exactly one delimiter.
+        guard let directory = Self.directory(url) else { throw ReaderError("无法识别 WebDAV 路径。") }
+        root = directory
         header = "Basic " + Data((account.user + ":" + account.secret).utf8).base64EncodedString()
         self.http = http
+    }
+
+    private static func directory(_ url:URL) -> URL? {
+        if url.absoluteString.hasSuffix("/") { return url }
+        return URL(string:url.absoluteString + "/")
     }
 
     // Foundation on Apple platforms may include a trailing "/" component for directories.
@@ -67,7 +75,7 @@ struct DAV {
             guard var url = try? checked(element.0, under: folder), components(url).starts(with: components(folder)),
                   components(url).count == components(folder).count + 1 else { return nil }
             let dir = element.1 || url.hasDirectoryPath
-            if dir && !url.hasDirectoryPath { url = url.appendingPathComponent("", isDirectory: true) }
+            if dir, let path = Self.directory(url) { url = path }
             guard seen.insert(url.absoluteString).inserted else { return nil }
             return Remote(name: url.lastPathComponent, key: url.absoluteString, folder: dir)
         }.sorted { $0.folder == $1.folder ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.folder }

@@ -500,7 +500,12 @@ extension ReaderTests {
         let mock = Mock(["","<multistatus xmlns='DAV:'/>",""])
         let peer = try await DAV(credentials,http:mock).sync(notes,device:UUID())
         XCTAssertEqual(peer,notes)
-        XCTAssertTrue(mock.requests.allSatisfy { $0.url!.path.hasPrefix("/dav/ShiyueNotes") })
+        let paths = mock.requests.compactMap { $0.url?.absoluteString }
+        let directory = "https://files.example/dav/ShiyueNotes/"
+        XCTAssertEqual(paths.count,3)
+        XCTAssertEqual(Array(paths.prefix(2)),[directory,directory])
+        XCTAssertTrue(paths.last?.hasPrefix(directory) == true,paths.description)
+        XCTAssertEqual(try DAV(Account(address:"https://files.example/dav/",user:"u",secret:"p")).root.absoluteString,"https://files.example/dav/")
         let encoded = try XCTUnwrap(mock.requests.last?.httpBody)
         XCTAssertEqual(try JSONDecoder().decode(Notebook.self,from:encoded),notes)
         var shelf = Shelf()
