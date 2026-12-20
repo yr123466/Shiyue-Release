@@ -285,6 +285,10 @@ extension Smoke {
         XCUIDevice.shared.orientation = .landscapeLeft
         XCTAssertTrue(page(1).waitForExistence(timeout:12))
         capture("iPad-Spread")
+        XCTAssertFalse(app.descendants(matching:.any).matching(identifier:"reader.overflow").firstMatch.exists)
+        let left = (page(0).value as? String) ?? page(0).label
+        let right = (page(1).value as? String) ?? page(1).label
+        XCTAssertTrue((left+right).contains("第5天。早晨六点"),"两页应包含完整、连续的原文")
         XCTAssertLessThan(page(0).frame.maxX,page(1).frame.minX)
         XCTAssertGreaterThanOrEqual(page(0).frame.minX,0)
         XCTAssertLessThanOrEqual(page(1).frame.maxX,app.frame.width)
@@ -306,6 +310,19 @@ extension Smoke {
         try press("本书摘抄")
         XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
         capture("iPad-Saved")
+        try press("收起摘抄")
+        XCTAssertTrue(page(1).waitForExistence(timeout:10))
+        page(0).coordinate(withNormalizedOffset:CGVector(dx:0.43,dy:0.65)).press(forDuration:1.15)
+        let expand = app.descendants(matching:.any).matching(NSPredicate(format:"label == '跨页选文'")).firstMatch
+        XCTAssertTrue(expand.waitForExistence(timeout:8))
+        expand.tap()
+        try press("延至下页")
+        capture("iPad-Extended")
+        try press("摘抄")
+        try press("本书摘抄")
+        XCTAssertTrue(app.buttons["收起摘抄"].waitForExistence(timeout:8))
+        capture("iPad-Notes")
+        XCTAssertEqual(app.buttons.matching(identifier:"摘抄操作").count,2)
         try press("收起摘抄")
         try press("语音朗读")
         XCTAssertTrue(app.buttons["从当前位置朗读"].waitForExistence(timeout:12))

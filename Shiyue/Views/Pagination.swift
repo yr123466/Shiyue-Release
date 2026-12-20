@@ -97,26 +97,42 @@ final class PageLayout: @unchecked Sendable {
         }
         attributed = NSAttributedString(attributedString:text)
 
-        // Measure with the same TextKit engine, paragraph rules and zero inset as
-        // the selectable views. Never estimate characters from a fixed line height.
-        let storage = NSTextStorage(attributedString:text)
-        let manager = NSLayoutManager()
-        storage.addLayoutManager(manager)
-        manager.allowsNonContiguousLayout = false
+    }
+
+    // Measure in the actual selectable view. A small look-ahead keeps the cost
+    // linear in chapter length. The buffer limit is never used as a page break.
+    @MainActor func paginate() async throws {
+        let probe = SelectablePage.readerView(size:request.size)
+        let string = attributed.string as NSString
         var cursor = 0
-        while cursor < text.length {
+        var buffer = 1800
+        var pages = [Int]()
+        while cursor < string.length {
             try Task.checkCancellation()
-            let body = NSTextContainer(size:CGSize(width:request.size.width,height:max(1,request.size.height-3)))
-            body.lineFragmentPadding = 0
-            manager.addTextContainer(body)
-            let glyphs = manager.glyphRange(for:body)
-            let chars = manager.characterRange(forGlyphRange:glyphs,actualGlyphRange:nil)
-            guard chars.length > 0, NSMaxRange(chars) > cursor else {
-                throw ReaderError("阅读区域太小，请旋转设备或缩小字号。")
+            let end = min(string.length,cursor+buffer)
+            let upper = NSMaxRange(string.rangeOfComposedCharacterSequence(at:end-1))
+            let chunk = NSRange(location:cursor,length:upper-cursor)
+            probe.attributedText = fragment(chunk)
+            var shown = SelectablePage.visibleLength(probe,height:request.size.height)
+            if shown == chunk.length && upper < string.length {
+                buffer *= 2
+                continue
             }
-            starts.append(cursor)
-            cursor = NSMaxRange(chars)
+            // Recheck the final slice. Removing the following text can change
+            // line breaking, punctuation placement and paragraph shaping.
+            while shown > 0 && shown < chunk.length {
+                probe.attributedText = fragment(NSRange(location:cursor,length:shown))
+                let fit = SelectablePage.visibleLength(probe,height:request.size.height)
+                if fit >= shown { break }
+                shown = fit
+            }
+            guard shown > 0 else { throw ReaderError("阅读区域太小，请放大窗口或缩小字号。") }
+            pages.append(cursor)
+            cursor += shown
+            buffer = max(200,shown+max(96,shown/3))
+            if pages.count.isMultiple(of:4) { await Task.yield() }
         }
+        starts = pages
     }
     func index(_ place: Place) -> Int { page(at:rendered.location(place)) }
     func page(at location:Int) -> Int { starts.lastIndex(where:{ $0 <= location }) ?? 0 }

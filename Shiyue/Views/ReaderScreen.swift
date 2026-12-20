@@ -31,7 +31,7 @@ struct ReaderScreen: View {
     @State private var selected:Passage?
     @State private var extended = NSRange()
     @State private var expanding:PageLayout?
-    @State private var afterExpansion:SelectionAction?
+    @State private var afterExpansion:(SelectionAction, NSRange)?
     @State private var translate = false
     @State private var translationText = ""
     @State private var toast = ""
@@ -311,6 +311,8 @@ struct ReaderScreen: View {
             let worker = Task.detached(priority:.userInitiated) { try PageLayout(request,source:source) }
             let next = try await withTaskCancellationHandler(operation:{ try await worker.value },onCancel:{ worker.cancel() })
             try Task.checkCancellation()
+            try await next.paginate()
+            try Task.checkCancellation()
             guard request.chapter == target.chapter else { return }
             layout = next
             if let pendingFocus {
@@ -420,9 +422,9 @@ struct ReaderScreen: View {
                         extended = NSRange(location:extended.location,length:edge-extended.location)
                     }.disabled(extended.location == NSNotFound || NSMaxRange(extended) >= source.attributed.length)
                     Spacer()
-                    Button("笔记") { afterExpansion = .note; panel = nil }.disabled(extended.length == 0)
-                    Button("翻译") { afterExpansion = .translate; panel = nil }.disabled(extended.length == 0)
-                    Button("摘抄") { afterExpansion = .capture(.highlight,.yellow); panel = nil }
+                    Button("笔记") { afterExpansion = (.note,extended); panel = nil }.disabled(extended.length == 0)
+                    Button("翻译") { afterExpansion = (.translate,extended); panel = nil }.disabled(extended.length == 0)
+                    Button("摘抄") { afterExpansion = (.capture(.highlight,.yellow),extended); panel = nil }
                         .buttonStyle(.borderedProminent).disabled(extended.length == 0)
                 }.padding()
             }
@@ -435,7 +437,7 @@ struct ReaderScreen: View {
         expanding = nil
         if let next = afterExpansion {
             afterExpansion = nil
-            handle(next,range:extended,in:expanded)
+            handle(next.0,range:next.1,in:expanded)
         }
     }
     private func listen(from place:Place) {

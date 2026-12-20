@@ -85,18 +85,18 @@ struct SelectablePage: UIViewRepresentable {
     func sizeThatFits(_ proposal:ProposedViewSize,uiView:UITextView,context:Context) -> CGSize? {
         layout.request.size
     }
-    func makeUIView(context:Context) -> UITextView {
+    static func readerView(size:CGSize) -> UITextView {
         let storage = NSTextStorage()
         let manager = InkLayoutManager()
         storage.addLayoutManager(manager)
-        let box = NSTextContainer(size:CGSize(width:layout.request.size.width,height:.greatestFiniteMagnitude))
+        let box = NSTextContainer(size:CGSize(width:size.width,height:.greatestFiniteMagnitude))
         box.lineFragmentPadding = 0
         // An unscrollable UITextView advertises its unwrapped text as an intrinsic width.
         // Lock the TextKit column to exactly the same width used to measure page breaks.
         box.widthTracksTextView = false
         box.heightTracksTextView = false
         manager.addTextContainer(box)
-        let view = UITextView(frame:CGRect(origin:.zero,size:layout.request.size),textContainer:box)
+        let view = UITextView(frame:CGRect(origin:.zero,size:size),textContainer:box)
         view.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         view.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
         view.isScrollEnabled = true
@@ -108,6 +108,30 @@ struct SelectablePage: UIViewRepresentable {
         view.tintColor = UIColor(Color.readerAccent)
         view.scrollsToTop = false
         view.showsHorizontalScrollIndicator = false
+        return view
+    }
+
+    /// Return only text whose entire line box fits above the footer. TextKit
+    /// can assign glyphs to a finite container even if the last line overflows.
+    static func visibleLength(_ view:UITextView,height:CGFloat) -> Int {
+        view.layoutIfNeeded()
+        let manager = view.layoutManager
+        manager.ensureLayout(for:view.textContainer)
+        let glyphs = manager.glyphRange(for:view.textContainer)
+        var visible = 0
+        let limit = floor(height) - 3
+        manager.enumerateLineFragments(forGlyphRange:glyphs) { rect,used,_,run,stop in
+            let bounds = manager.boundingRect(forGlyphRange:run,in:view.textContainer)
+            if ceil(max(rect.maxY,used.maxY,bounds.maxY)) > limit {
+                stop.pointee = true
+                return
+            }
+            visible = NSMaxRange(manager.characterRange(forGlyphRange:run,actualGlyphRange:nil))
+        }
+        return min(visible,view.textStorage.length)
+    }
+    func makeUIView(context:Context) -> UITextView {
+        let view = Self.readerView(size:layout.request.size)
         view.delegate = context.coordinator
         context.coordinator.install(on:view)
         return view
@@ -153,7 +177,11 @@ struct SelectablePage: UIViewRepresentable {
             view.alwaysBounceVertical = scrolling
             view.showsVerticalScrollIndicator = scrolling
             view.layoutManager.ensureLayout(for:view.textContainer)
-            // Leave a vertical escape for oversized glyphs in a custom font.
+            #if DEBUG
+            if !scrolling && Self.visibleLength(view,height:layout.request.size.height) < fragment.length {
+                view.accessibilityIdentifier = "reader.overflow"
+            }
+            #endif
             view.bounces = scrolling
             view.isDirectionalLockEnabled = true
             if !changed, previous.length > 0, NSMaxRange(previous) <= fragment.length { view.selectedRange = previous }
