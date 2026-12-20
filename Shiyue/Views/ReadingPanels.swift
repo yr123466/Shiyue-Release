@@ -18,7 +18,7 @@ struct StylePanel: View {
         }.buttonStyle(.borderless)
     }
     private var papers:some View {
-        HStack(spacing:12) {
+        LazyVGrid(columns:Array(repeating:GridItem(.flexible()),count:4),spacing:12) {
             ForEach(Paper.allCases,id:\.self) { paper in
                 let pair = paper.colors(dark:scheme == .dark)
                 let current = store.shelf.typography.paper == paper
@@ -44,13 +44,40 @@ struct StylePanel: View {
                 } label: {
                     LabeledContent("字体与回退",value:ReadingFont.title(store.shelf.typography.orderedFonts[0]))
                 }
+                Picker("字重",selection:option(\.stroke,.normal)) {
+                    ForEach(Stroke.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }
                 papers
+            }
+            Section {
+                Picker("翻阅方式",selection:option(\.mode,.automatic)) {
+                    ForEach(ReadingMode.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented)
+                Picker("轻点翻页",selection:option(\.taps,.edges)) {
+                    ForEach(TapStyle.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }
+                let edge = option(\.edgeWidth,0.27)
+                HStack {
+                    Text("侧边范围")
+                    Slider(value:edge,in:0.15...0.40,step:0.01)
+                    Text(edge.wrappedValue.formatted(.percent)).monospacedDigit()
+                }
+                Toggle("左右滑动翻页",isOn:option(\.swipe,true))
+                if store.shelf.typography.swipe != false {
+                    Toggle("反向滑动",isOn:option(\.reversedSwipe,false))
+                }
+            } header: { Text("翻阅与手势") } footer: {
+                Text("自动模式在宽屏横向窗口并排显示两页。窗口太窄或展开笔记时回到单页。滚动模式可上下浏览整节，在首尾继续拖动切换章节。")
             }
             Section("间距") {
                 control("行距",$store.shelf.typography.line,2...20)
                 control("段距",$store.shelf.typography.paragraph,0...30)
                 control("边距",$store.shelf.typography.margin,12...48)
                 Toggle("首行缩进",isOn:$store.shelf.typography.indent)
+                if store.shelf.typography.indent {
+                    let units = option(\.indentUnits,2)
+                    Stepper("缩进 \(units.wrappedValue) 字",value:units,in:1...4)
+                }
                 Button("恢复默认排版") { store.shelf.typography = Typography() }
             }
         }
@@ -59,6 +86,9 @@ struct StylePanel: View {
             if presented { ToolbarItem(placement:.confirmationAction) { Button("完成") { dismiss() } } }
         }
         .onDisappear { store.persist() }
+    }
+    private func option<Value>(_ key:WritableKeyPath<Typography,Value?>,_ initial:Value) -> Binding<Value> {
+        Binding(get:{ store.shelf.typography[keyPath:key] ?? initial },set:{ store.shelf.typography[keyPath:key] = $0 })
     }
     func control(_ name:String,_ number:Binding<Double>,_ range:ClosedRange<Double>) -> some View {
         HStack(spacing:14) {

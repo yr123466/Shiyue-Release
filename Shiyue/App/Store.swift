@@ -36,6 +36,7 @@ enum Keychain {
 struct OpenBook: Identifiable {
     let book: Book
     let doc: Document
+    var focus: Passage? = nil
     var id: String { book.id }
 }
 
@@ -231,7 +232,7 @@ struct OpenBook: Identifiable {
         let suffix = errors.count > 4 ? ["另有 \(errors.count - 4) 个文件未导入"] : []
         return ([summary] + Array(errors.prefix(4)) + suffix).joined(separator:"\n")
     }
-    func open(_ book: Book) async {
+    func open(_ book: Book, focus: Passage? = nil) async {
         guard let db, !busy else { return }
         busy = true
         defer { busy = false }
@@ -239,7 +240,7 @@ struct OpenBook: Identifiable {
             let doc = try await Task.detached { try db.document(book.id) }.value
             if let i = shelf.books.firstIndex(where: { $0.id == book.id }) { shelf.books[i].opened = Date() }
             persist()
-            opened = OpenBook(book:book,doc:doc)
+            opened = OpenBook(book:book,doc:doc,focus:focus)
         } catch { notice = error.localizedDescription }
     }
     func remove(_ id: String) {
@@ -336,6 +337,16 @@ struct OpenBook: Identifiable {
         persist()
         scheduleSync()
     }
+    func editNotebook(_ edit: (inout Notebook) throws -> Void) throws {
+        guard let db, !busy else { throw ReaderError("书库正在处理文件，请稍后再试。") }
+        var next = shelf
+        try edit(&next.notebook)
+        try next.notebook.validate()
+        try db.save(next)
+        shelf = next
+        if defaults.bool(forKey:"syncNotebook") { scheduleSync() }
+    }
+
     func scheduleSync() {
         pendingSync?.cancel()
         guard defaults.bool(forKey:"autoDAV") else { return }
@@ -352,12 +363,28 @@ struct OpenBook: Identifiable {
         do {
             let credential = Keychain.load(Drive.dav.id)
             let dav = try DAV(credential)
+            let includeNotes = defaults.bool(forKey:"syncNotebook")
             let before = shelf.cloud
             let remote = try await dav.sync(before,device:device)
             guard Keychain.load(Drive.dav.id) == credential else { throw ReaderError("连接已变更，请重新同步。") }
             if before != shelf.cloud { scheduleSync() }
             shelf.cloud.merge(remote)
             persist()
+            if includeNotes && defaults.bool(forKey:"syncNotebook") {
+                let local = shelf.notebook
+                do {
+                    let notes = try await dav.sync(local,device:device)
+                    guard defaults.bool(forKey:"syncNotebook"), Keychain.load(Drive.dav.id) == credential else {
+                        throw ReaderError("连接或摘抄同步设置已变更。")
+                    }
+                    if local != shelf.notebook { scheduleSync() }
+                    var next = shelf
+                    next.notebook.merge(notes)
+                    try next.notebook.validate()
+                    try db?.save(next)
+                    shelf = next
+                } catch { throw ReaderError("进度已同步，摘抄同步失败 · " + error.localizedDescription) }
+            }
             syncMessage = "已同步 · " + Date().formatted(date:.omitted,time:.shortened)
         } catch { syncMessage = error.localizedDescription }
     }

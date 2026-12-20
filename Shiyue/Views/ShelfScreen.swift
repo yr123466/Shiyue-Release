@@ -179,7 +179,7 @@ struct ShelfScreen: View {
             .confirmationDialog("移除这本书？",isPresented:Binding(get:{removing != nil},set:{if !$0 {removing = nil}}),
                                 titleVisibility:.visible,presenting:removing) { book in
                 Button("从书库移除",role:.destructive) { store.remove(book.id); group = "" }
-            } message:{ _ in Text("只删除本机书库中的副本。保留阅读进度和书签，重新导入同一原件即可找回。") }
+            } message:{ _ in Text("只删除本机书库中的副本。保留阅读进度、书签和摘抄，重新导入同一原件即可找回。") }
             .onChange(of:store.shelf.books.count) { old, new in
                 if new > old { resetFilters() }
             }
@@ -213,7 +213,7 @@ struct ShelfScreen: View {
         }
     }
     private var todayButton:some View {
-        Button { tab = 2 } label: {
+        NavigationLink { StatsScreen() } label: {
             HStack(spacing:15) {
                 ReadingRing(seconds:today,minutes:dailyMinutes).frame(width:52,height:52)
                 VStack(alignment:.leading,spacing:4) {

@@ -39,12 +39,15 @@ struct SettingsScreen:View {
                     }.accessibilityLabel("检查更新")
                 }
                 Section("阅读") {
+                    NavigationLink { StatsScreen() } label: { PreferenceLabel("阅读统计","chart.bar.fill",.mint) }
                     NavigationLink { StylePanel() } label: { PreferenceLabel("阅读排版","textformat.size",.orange) }
                     NavigationLink { FontSettings() } label: { PreferenceLabel("字体与回退","textformat",.indigo) }
                     NavigationLink {
                         List {
                             Label("轻点左右两侧，或左右滑动翻页。",systemImage:"hand.draw")
                             Label("轻点中间显示阅读菜单，右上角可添加书签。",systemImage:"bookmark")
+                            Label("长按选字，拖动两端调整，选「跨页选文」可展开整节。",systemImage:"highlighter")
+                            Label("宽屏可在右侧打开摘抄。排版中可切换双页、滚动和翻页手势。",systemImage:"book.pages")
                             Label("在目录中搜索原文，左滑书签可删除。",systemImage:"text.magnifyingglass")
                             Label("长按封面可改书名、分组、换封面或移除。",systemImage:"books.vertical")
                             Label("净化只改变这本书的显示内容。",systemImage:"wand.and.stars")
@@ -77,12 +80,13 @@ struct SettingsScreen:View {
                     Link(destination:UpdateClient.current.releases) { PreferenceLabel("GitHub 发布页","safari.fill",.blue) }
                         .foregroundStyle(.primary)
                 }
-            }.navigationTitle("设置")
+            }.navigationTitle("我的")
         }
     }
 }
 
 private struct SyncPreferences:View {
+    @AppStorage("syncNotebook") private var syncNotebook = false
     @EnvironmentObject var store:Store
     @AppStorage("autoDAV") private var autoDAV = false
     @State private var info = ""
@@ -92,6 +96,7 @@ private struct SyncPreferences:View {
                     NavigationLink {
                         DrivePanel(provider:.dav) { info = $0 }
                     } label: { Label("WebDAV 连接",systemImage:"externaldrive.connected.to.line.below") }
+                    Toggle("同步摘抄与笔记",isOn:$syncNotebook).disabled(store.syncing)
                     Toggle("自动同步进度与书签",isOn:$autoDAV).onChange(of:autoDAV) { _,enabled in
                         if enabled { Task { await store.sync() } }
                     }
@@ -105,7 +110,7 @@ private struct SyncPreferences:View {
                         }
                     }.disabled(store.syncing)
                 } header: { Text("多设备同步") } footer: {
-                    Text(store.syncMessage + "\n两台设备连接同一 WebDAV 目录并导入相同原件。同步只传书籍指纹、进度和书签位置，不上传正文。")
+                    Text(store.syncMessage + "\n两台设备连接同一 WebDAV 目录并导入相同原件。默认只同步书籍指纹、进度与书签。开启摘抄同步后，选文、笔记、书名和作者会以明文 JSON 存入 ShiyueNotes 目录。关闭后保留已有云端副本。")
                 }
         }
         .navigationTitle("多设备同步").navigationBarTitleDisplayMode(.inline)
@@ -186,7 +191,7 @@ private struct BackupPreferences: View {
                     Button { picking = true } label: { Label("从文件恢复",systemImage:"arrow.counterclockwise") }
                         .disabled(store.syncing)
                 } header: { Text("书库备份") } footer: {
-                    Text("包含原书、书库、阅读记录、排版和净化规则。文件未加密，卸载前请导出到其他位置。")
+                    Text("包含原书、书库、摘抄、笔记、阅读记录、排版和净化规则。文件未加密，卸载前请导出到其他位置。")
                 }
                 Section {
                     if store.history.isEmpty && localFiles.isEmpty { Text("暂无本机备份").foregroundStyle(.secondary) }
@@ -376,8 +381,7 @@ struct StatsScreen: View {
         s < 60 ? "\(s) 秒" : s < 3600 ? "\(s / 60) 分钟" : "\(s / 3600) 小时 \(s % 3600 / 60) 分钟"
     }
     var body: some View {
-        NavigationStack {
-            List {
+        List {
                 Section {
                     HStack(spacing:20) {
                         ReadingRing(seconds:seconds(Date()),minutes:goal).frame(width:84,height:84)
@@ -393,14 +397,30 @@ struct StatsScreen: View {
                 Section {
                     week
                 } header:{ Text("近七天") } footer:{ Text("点按日期查看阅读时长。仅统计本机前台阅读时间。") }
+                Section("阅读日历") {
+                    ReadingCalendar(seconds:store.shelf.seconds,goal:goal)
+                    LabeledContent("连续阅读", value:"\(store.shelf.streak(through:Date())) 天")
+                    LabeledContent("达标天数", value:"\(store.shelf.seconds.values.filter { $0 >= goal * 60 }.count) 天")
+                }
                 Section("阅读概览") {
+                    LabeledContent("摘抄",value:"\(store.shelf.notebook.items.count) 条")
+                    LabeledContent("笔记",value:"\(store.shelf.notebook.items.values.filter { !$0.note.isEmpty }.count) 条")
                     LabeledContent("累计时长",value:duration(store.shelf.seconds.values.reduce(0,+)))
                     LabeledContent("书籍",value:"\(store.shelf.books.count) 本")
                     LabeledContent("已读完",value:"\(store.shelf.books.filter { store.reading($0.id).position?.fraction == 1 }.count) 本")
                     LabeledContent("书签",value:"\(store.shelf.books.reduce(0) { $0 + store.reading($1.id).visible.count }) 个")
                 }
-            }.navigationTitle("阅读统计")
-        }
+                Section {
+                    ForEach(ranking) { book in
+                        LabeledContent(book.title,value:duration(store.shelf.timeByBook[book.id] ?? 0))
+                    }
+                    if ranking.isEmpty { Text("打开书籍，开始记录每本书的阅读时间。").foregroundStyle(.secondary) }
+                } header: { Text("按书籍") } footer: { Text("从 1.1.0 开始按书计时。此前的记录保留在日历与累计时长中。") }
+        }.navigationTitle("阅读统计")
+    }
+    private var ranking: [Book] {
+        let times = store.shelf.timeByBook
+        return store.shelf.books.filter { times[$0.id] != nil }.sorted { (times[$0.id] ?? 0) > (times[$1.id] ?? 0) }
     }
     private var week:some View {
         let chosen = days.first { Shelf.day($0) == selected } ?? Date()
@@ -543,5 +563,47 @@ private struct AppreciationPage:View {
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }.frame(maxWidth:430).padding(28).frame(maxWidth:.infinity)
         }.navigationTitle("赞赏拾阅").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct ReadingCalendar: View {
+    let seconds: [String:Int]
+    let goal: Int
+    @State private var selected = Date()
+    private var calendar: Calendar { Calendar(identifier:.gregorian) }
+    private var start: Date { calendar.dateInterval(of:.month,for:selected)?.start ?? selected }
+    private var first: Int { (calendar.component(.weekday,from:start) + 5) % 7 }
+    private var count: Int { calendar.range(of:.day,in:.month,for:start)?.count ?? 0 }
+    private func move(_ n:Int) { selected = calendar.date(byAdding:.month,value:n,to:start) ?? selected }
+
+    var body: some View {
+        VStack(spacing:12) {
+            HStack {
+                Button { move(-1) } label: { Image(systemName:"chevron.left").frame(width:40,height:40) }.accessibilityLabel("上个月")
+                Spacer()
+                Button { selected = Date() } label: { Text(selected,format:.dateTime.year().month(.wide)).bold() }
+                Spacer()
+                Button { move(1) } label: { Image(systemName:"chevron.right").frame(width:40,height:40) }
+                    .accessibilityLabel("下个月").disabled(calendar.isDate(selected,equalTo:Date(),toGranularity:.month))
+            }
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:3),count:7),spacing:6) {
+                ForEach(["一","二","三","四","五","六","日"],id:\.self) { Text($0).foregroundStyle(.secondary) }
+                ForEach(0..<(count+first),id:\.self) { i in
+                    if i < first { Color.clear.frame(height:30) }
+                    else if let day = calendar.date(byAdding:.day,value:i-first,to:start) {
+                        let value = seconds[Shelf.day(day)] ?? 0
+                        let active = calendar.isDate(day,inSameDayAs:selected)
+                        Button { selected = day } label: {
+                            Text(String(i-first+1)).monospacedDigit().frame(width:30,height:30)
+                                .foregroundStyle(value >= goal*60 ? Color.white : Color.primary)
+                                .background(Color.readerAccent.opacity(value == 0 ? 0 : (value >= goal*60 ? 1 : 0.18)),in:Circle())
+                                .overlay { if active { Circle().stroke(Color.primary,lineWidth:1.2) } }
+                        }.accessibilityValue("\(value) 秒")
+                    }
+                }
+            }.font(.footnote)
+            let time = seconds[Shelf.day(selected)] ?? 0
+            Text("\(Shelf.day(selected)) · \(time/60) 分 \(time%60) 秒").font(.footnote).foregroundStyle(.secondary)
+        }.buttonStyle(.plain)
     }
 }

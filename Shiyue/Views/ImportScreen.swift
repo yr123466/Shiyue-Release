@@ -143,6 +143,7 @@ struct DrivePanel: View {
     @State private var connection: DriveClient?
     @State private var remember = false
     @AppStorage("autoDAV") private var autoDAV = false
+    @AppStorage("syncNotebook") private var syncNotebook = false
     @State private var chooseFolder = false
     @State private var bound:Data?
     private var dav: Bool { provider == .dav }
@@ -185,7 +186,7 @@ struct DrivePanel: View {
                             value.address = value.address.trimmed
                             if dav { _ = try DAV(value) } else { value.secret = value.secret.trimmed }
                             if dav || remember {
-                                if dav && Keychain.load(provider.id) != value { autoDAV = false }
+                                if dav && Keychain.load(provider.id) != value { autoDAV = false; syncNotebook = false }
                                 try Keychain.save(provider.id,value)
                                 saved = true
                             } else if saved {
@@ -201,7 +202,7 @@ struct DrivePanel: View {
                         Button("移除本机凭据",role:.destructive) {
                             do {
                                 try Keychain.remove(provider.id)
-                                if dav { autoDAV = false }
+                                if dav { autoDAV = false; syncNotebook = false }
                                 account = Account()
                                 saved = false
                             } catch { self.error = error.localizedDescription }
@@ -209,7 +210,7 @@ struct DrivePanel: View {
                     }
                 } header:{ Text(dav ? "连接 HTTPS WebDAV" : "开放平台直连 · 可选") }
                 footer:{
-                    Text(dav ? "支持 Basic 认证。凭据保存在本机钥匙串。同步默认关闭，可在设置单独开启。" :
+                    Text(dav ? "支持 Basic 认证。凭据保存在本机钥匙串。同步默认关闭，可在「我的」单独开启。" :
                          "仅填写你自己授权的开放平台访问令牌，过期后需更换。不要填账号密码或 Cookie。")
                 }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()

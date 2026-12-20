@@ -78,8 +78,9 @@ struct DAV {
     }
 
     // One file per installation. Concurrent writers can never replace each other's files.
-    func sync(_ local: CloudState, device: UUID) async throws -> CloudState {
-        let folder = root.appendingPathComponent("ShiyueSync", isDirectory: true)
+    func sync<State: DAVSnapshot>(_ local: State, device: UUID) async throws -> State {
+        try local.validate()
+        let folder = root.appendingPathComponent(State.folder, isDirectory: true)
         let own = folder.appendingPathComponent(device.uuidString + ".json")
         let created = try await http.send(request(folder,"MKCOL"), limit: 1_048_576, follow: false)
         if ![200,201,204,405,409].contains(created.status) { _ = try created.success() }
@@ -88,12 +89,12 @@ struct DAV {
         }
         guard devices.count <= 64 else { throw ReaderError("同步目录设备数超过 64。") }
         var merged = local
-        var previous: CloudState?
+        var previous: State?
         for entry in devices {
             try Task.checkCancellation()
             let r = try request(checked(entry.key, under: folder))
             let bytes = try await http.send(r, limit: Limits.cloud, follow: false).success()
-            let peer = try JSONDecoder().decode(CloudState.self, from: bytes)
+            let peer = try JSONDecoder().decode(State.self, from: bytes)
             try peer.validate()
             if entry.name == own.lastPathComponent { previous = peer }
             merged.merge(peer)

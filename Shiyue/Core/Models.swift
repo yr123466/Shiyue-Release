@@ -51,7 +51,7 @@ enum BookFormat: String, Codable {
     }
     static let list = "TXT、EPUB、Markdown、文字 PDF 或 DOCX"
 }
-enum Paper: String, Codable, CaseIterable { case system = "自动", ivory = "杏白", leaf = "竹青", night = "深夜" }
+enum Paper: String, Codable, CaseIterable { case system = "自动", ivory = "杏白", leaf = "竹青", night = "深夜", paper = "素纸", parchment = "羊皮纸", forest = "墨绿", black = "纯黑" }
 enum Typeface: String, Codable, CaseIterable { case song = "宋体", sans = "黑体", rounded = "圆体" }
 
 struct Typography: Codable, Equatable {
@@ -81,6 +81,13 @@ struct Typography: Codable, Equatable {
     }
     var paper: Paper = .system
     var indent = true
+    var mode: ReadingMode?
+    var stroke: Stroke?
+    var indentUnits: Int?
+    var taps: TapStyle?
+    var edgeWidth: Double?
+    var swipe: Bool?
+    var reversedSwipe: Bool?
 
     func validate() throws {
         if let stack = fontStack {
@@ -88,7 +95,8 @@ struct Typography: Codable, Equatable {
                   stack.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 256 }) else { throw ReaderError("字体回退配置无效。") }
         }
         guard (14...34).contains(size), (2...20).contains(line), (0...30).contains(paragraph),
-              (12...48).contains(margin) else { throw ReaderError("排版参数超出范围。") }
+              (12...48).contains(margin), (1...4).contains(indentUnits ?? 2),
+              (0.15...0.40).contains(edgeWidth ?? 0.27) else { throw ReaderError("排版参数超出范围。") }
     }
 }
 
@@ -220,6 +228,8 @@ struct Shelf: Codable {
     var rules = [String: Cleanup]()
     var seconds = [String: Int]()
     var grid = true
+    var annotations: Notebook?
+    var bookSeconds: [String:Int]?
     static func day(_ date: Date) -> String {
         let part = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", part.year ?? 0, part.month ?? 0, part.day ?? 0)
@@ -227,6 +237,10 @@ struct Shelf: Codable {
     func validate() throws {
         try typography.validate()
         try cloud.validate()
+        try notebook.validate()
+        guard timeByBook.count <= 100_000, timeByBook.allSatisfy({ $0.key.count == 64 && $0.key.allSatisfy(\.isHexDigit) && (0...3_200_000_000).contains($0.value) }) else {
+            throw ReaderError("书籍阅读时长无效。")
+        }
         guard books.count <= 10_000, Set(books.map(\.id)).count == books.count,
               books.allSatisfy({ $0.id.utf8.count == 64 && $0.id.allSatisfy(\.isHexDigit) &&
                 !$0.title.isEmpty && $0.title.count <= 512 && ($0.artwork?.count ?? 0) <= 32768 && (0...5).contains($0.color) }),

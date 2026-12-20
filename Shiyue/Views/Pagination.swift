@@ -7,6 +7,10 @@ extension Paper {
         case .system: return dark ? Paper.night.colors(dark:true) : (.white,UIColor(white:0.13,alpha:1))
         case .ivory: return (Color(red:0.975,green:0.95,blue:0.885),UIColor(red:0.21,green:0.18,blue:0.13,alpha:1))
         case .leaf: return (Color(red:0.88,green:0.93,blue:0.875),UIColor(red:0.12,green:0.22,blue:0.16,alpha:1))
+        case .paper: return (Color(red:0.967,green:0.964,blue:0.947),UIColor(white:0.16,alpha:1))
+        case .parchment: return (Color(red:0.92,green:0.85,blue:0.70),UIColor(red:0.24,green:0.16,blue:0.10,alpha:1))
+        case .forest: return (Color(red:0.055,green:0.15,blue:0.13),UIColor(red:0.78,green:0.86,blue:0.78,alpha:1))
+        case .black: return (.black,UIColor(white:0.78,alpha:1))
         case .night: return (Color(red:0.085,green:0.10,blue:0.11),UIColor(white:0.78,alpha:1))
         }
     }
@@ -19,6 +23,8 @@ struct PageRequest: Equatable {
     var cleanup: Cleanup
     var dark: Bool
     var fontFiles:[String] = []
+    var columns = 1
+    var scrolling: Bool { style.mode == .scroll }
 }
 
 enum ReadingFont {
@@ -55,8 +61,7 @@ final class PageLayout: @unchecked Sendable {
     let request: PageRequest
     let rendered: RenderText
     let showsChapterHeading: Bool
-    private let typesetter: CTFramesetter
-    private let box: CGPath
+    let attributed: NSAttributedString
     private(set) var starts = [Int]()
     var count: Int { starts.count }
     init(_ request: PageRequest, source: Chapter) throws {
@@ -68,10 +73,15 @@ final class PageLayout: @unchecked Sendable {
         let p = NSMutableParagraphStyle()
         p.lineSpacing = CGFloat(style.line)
         p.paragraphSpacing = CGFloat(style.paragraph)
-        p.firstLineHeadIndent = style.indent ? size * 2 : 0
+        p.firstLineHeadIndent = style.indent ? size * CGFloat(style.indentUnits ?? 2) : 0
         p.lineBreakMode = .byWordWrapping
         let ink = style.paper.colors(dark:request.dark).1
         let text = NSMutableAttributedString(string:rendered.body,attributes:[.font:font,.paragraphStyle:p,.foregroundColor:ink])
+        switch style.stroke ?? .normal {
+        case .normal: break
+        case .medium: text.addAttribute(.strokeWidth,value:-1.15,range:NSRange(location:0,length:text.length))
+        case .bold: text.addAttribute(.strokeWidth,value:-2.4,range:NSRange(location:0,length:text.length))
+        }
         // Style only a heading already in the text. Never shift offsets used by bookmarks or sync.
         let title = rendered.body.prefix(101).prefix { !$0.isNewline }
         showsChapterHeading = !title.isEmpty && title.count <= 100 &&
@@ -85,24 +95,48 @@ final class PageLayout: @unchecked Sendable {
             let headingFont = CTFontCreateCopyWithAttributes(font, min(42,size * 1.26), nil, nil)
             text.addAttributes([.font:headingFont,.paragraphStyle:heading],range:NSRange(location:0,length:title.utf16.count))
         }
-        typesetter = CTFramesetterCreateWithAttributedString(text)
-        box = CGPath(rect:CGRect(origin:.zero,size:request.size),transform:nil)
-        var i = 0
-        while i < text.length {
-            if Task.isCancelled { throw CancellationError() }
-            let frame = CTFramesetterCreateFrame(typesetter, CFRangeMake(i,0),box,nil)
-            let range = CTFrameGetVisibleStringRange(frame)
-            guard range.length > 0 else { throw ReaderError("阅读区域太小，请旋转设备或缩小字号。") }
-            starts.append(i)
-            i += range.length
+        attributed = NSAttributedString(attributedString:text)
+
+        // Measure with the same TextKit engine, paragraph rules and zero inset as
+        // the selectable views. Never estimate characters from a fixed line height.
+        let storage = NSTextStorage(attributedString:text)
+        let manager = NSLayoutManager()
+        storage.addLayoutManager(manager)
+        manager.allowsNonContiguousLayout = false
+        var cursor = 0
+        while cursor < text.length {
+            try Task.checkCancellation()
+            let body = NSTextContainer(size:CGSize(width:request.size.width,height:max(1,request.size.height-3)))
+            body.lineFragmentPadding = 0
+            manager.addTextContainer(body)
+            let glyphs = manager.glyphRange(for:body)
+            let chars = manager.characterRange(forGlyphRange:glyphs,actualGlyphRange:nil)
+            guard chars.length > 0, NSMaxRange(chars) > cursor else {
+                throw ReaderError("阅读区域太小，请旋转设备或缩小字号。")
+            }
+            starts.append(cursor)
+            cursor = NSMaxRange(chars)
         }
     }
-    func index(_ place: Place) -> Int {
-        let pos = rendered.location(place)
-        return starts.lastIndex(where: { $0 <= pos }) ?? 0
+    func index(_ place: Place) -> Int { page(at:rendered.location(place)) }
+    func page(at location:Int) -> Int { starts.lastIndex(where:{ $0 <= location }) ?? 0 }
+    func place(_ index:Int) -> Place { rendered.place(chapter:request.chapter,at:starts[index]) }
+    func range(_ page:Int) -> NSRange {
+        let end = page+1 < count ? starts[page+1] : attributed.length
+        return NSRange(location:starts[page],length:end-starts[page])
     }
-    func place(_ index: Int) -> Place { rendered.place(chapter:request.chapter,at:starts[index]) }
-    func frame(_ index: Int) -> CTFrame { CTFramesetterCreateFrame(typesetter,CFRangeMake(starts[index],0),box,nil) }
+    func fragment(_ range:NSRange) -> NSMutableAttributedString {
+        let piece = NSMutableAttributedString(attributedString:attributed.attributedSubstring(from:range))
+        if range.location > 0, (rendered.body as NSString).character(at:range.location-1) != 10,
+           let style = piece.attribute(.paragraphStyle,at:0,effectiveRange:nil) as? NSParagraphStyle,
+           let continuation = style.mutableCopy() as? NSMutableParagraphStyle {
+            continuation.firstLineHeadIndent = 0
+            continuation.paragraphSpacingBefore = 0
+            let paragraph = (piece.string as NSString).paragraphRange(for:NSRange(location:0,length:0))
+            piece.addAttribute(.paragraphStyle,value:continuation,range:paragraph)
+        }
+        return piece
+    }
 }
 
 private final class TextPage: UIView {
@@ -117,25 +151,6 @@ private final class TextPage: UIView {
         context.restoreGState()
     }
 }
-struct PaperView: UIViewRepresentable {
-    let layout: PageLayout
-    let page: Int
-    func makeUIView(context: Context) -> UIView {
-        let view = TextPage()
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.isAccessibilityElement = true
-        return view
-    }
-    func updateUIView(_ view: UIView,context: Context) {
-        guard let v = view as? TextPage, layout.starts.indices.contains(page) else { return }
-        let frame = layout.frame(page)
-        v.frameToDraw = frame
-        let r = CTFrameGetVisibleStringRange(frame)
-        v.accessibilityLabel = (layout.rendered.body as NSString).substring(with:NSRange(location:r.location,length:r.length))
-    }
-}
-
 struct FontSample:UIViewRepresentable {
     var style:Typography
     var color:UIColor

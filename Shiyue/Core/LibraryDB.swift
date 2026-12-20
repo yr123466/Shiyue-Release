@@ -149,6 +149,8 @@ final class LibraryDB: @unchecked Sendable {
             }
             state.seconds.merge(local.seconds, uniquingKeysWith: max)
             state.cloud.merge(local.cloud)
+            state.notebook.merge(local.notebook)
+            state.timeByBook.merge(local.timeByBook,uniquingKeysWith:max)
             try state.validate()
             try save(state)
         }

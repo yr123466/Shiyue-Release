@@ -20,8 +20,8 @@ struct ShiyueApp: App {
                     TabView(selection:$tab) {
                         ShelfScreen(tab:$tab,library:false).tabItem { Label("阅读",systemImage:"book.fill") }.tag(0)
                         ShelfScreen(tab:$tab,library:true).tabItem { Label("书库",systemImage:"books.vertical.fill") }.tag(1)
-                        StatsScreen().tabItem { Label("统计",systemImage:"chart.bar.fill") }.tag(2)
-                        SettingsScreen().tabItem { Label("设置",systemImage:"gearshape.fill") }.tag(3)
+                        NavigationStack { NotebookView() }.tabItem { Label("摘抄",systemImage:"highlighter") }.tag(2)
+                        SettingsScreen().tabItem { Label("我的",systemImage:"person.crop.circle.fill") }.tag(3)
                             .badge(store.update == nil ? 0 : 1)
                     }
                     .disabled(store.busy || prompt != nil)
