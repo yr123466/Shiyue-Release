@@ -425,3 +425,152 @@ extension ReaderTests {
         XCTAssertTrue(UpdatePolicy.prompt(for:v,manual:false,deferredTag:"v1.0.0-b11",until:100,now:99))
     }
 }
+
+extension ReaderTests {
+    private func samplePassage() throws -> Passage {
+        let imported = try BookImporter.parse(Data("小船🌊靠岸。\n灯火如星。".utf8),name:"渡口.txt")
+        let chapter = imported.doc.chapters[0]
+        let text = try RenderText(chapter,Cleanup())
+        return try XCTUnwrap(Passage(book:imported.book,chapter:0,title:chapter.title,text:text,
+                                  range:(text.body as NSString).range(of:"🌊靠岸。\n灯火")))
+    }
+    func testResponsiveSpreadAndGestures() {
+        XCTAssertEqual(ReadingMode.automatic.columns(width:1210,height:834,sidebar:false),2)
+        XCTAssertEqual(ReadingMode.automatic.columns(width:834,height:1210,sidebar:false),1)
+        XCTAssertEqual(ReadingMode.automatic.columns(width:1210,height:834,sidebar:true),1)
+        XCTAssertEqual(ReadingMode.spread.columns(width:520,height:380,sidebar:false),1)
+        XCTAssertEqual(ReadingMode.spread.columns(width:834,height:1210,sidebar:false),2)
+        XCTAssertEqual(ReadingMode.scroll.columns(width:1366,height:1024,sidebar:false),1)
+        XCTAssertEqual(ReadingMode.firstPage(9,columns:2),8)
+        XCTAssertEqual(ReadingMode.firstPage(9,columns:1),9)
+        XCTAssertEqual(TapStyle.edges.turn(fraction:0.27,edge:0.27),0)
+        XCTAssertEqual(TapStyle.reverse.turn(fraction:0.10,edge:0.30),1)
+        XCTAssertEqual(TapStyle.off.turn(fraction:0.85,edge:0.30),0)
+        XCTAssertEqual(TapStyle.forward.turn(fraction:0.15,edge:0.30),1)
+    }
+    func testSelectionAndCleanupRoundTrip() throws {
+        let item = try samplePassage()
+        try item.validate()
+        XCTAssertEqual(item.start,Place(line:0,offset:2))
+        XCTAssertEqual(item.end,Place(line:1,offset:2))
+        XCTAssertEqual(item.quote,"🌊靠岸。\n灯火")
+        let sample = Chapter(title:"正文",lines:["小船🌊靠岸。","灯火如星。"])
+        let text = try RenderText(sample,Cleanup(pattern:"小船",replacement:"木船悄悄地"))
+        let range = try XCTUnwrap(item.range(in:text))
+        XCTAssertEqual((text.body as NSString).substring(with:range),item.quote)
+        XCTAssertNil(item.range(in:try RenderText(sample,Cleanup(pattern:"灯火",replacement:"烛火"))))
+        XCTAssertTrue(item.markdown.contains("> 🌊靠岸。\n> 灯火"))
+        let book = try BookImporter.parse(Data("文字".utf8),name:"a.txt").book
+        XCTAssertNil(Passage(book:book,chapter:0,title:"正文",text:text,range:NSRange(location:NSNotFound,length:20)))
+        let raw = try RenderText(sample,Cleanup())
+        let half = Passage(book:book,chapter:0,title:"正文",text:raw,range:NSRange(location:3,length:1))
+        XCTAssertEqual(half?.quote,"🌊")
+    }
+    func testSeparateMarksOnSamePageAndTombstones() throws {
+        let one = try samplePassage()
+        var two = try samplePassage()
+        two.note = "第二份笔记"
+        var a = Notebook()
+        try a.save(one)
+        var b = a
+        try b.save(two)
+        a.delete(one.id)
+        let old = b
+        b.merge(a)
+        a.merge(old)
+        XCTAssertEqual(a,b)
+        XCTAssertEqual(a.list(bookID:two.bookID).map(\.id),[two.id])
+        XCTAssertThrowsError(try b.save(one))
+        two.note = "编辑后"
+        try a.save(two)
+        a.merge(old)
+        XCTAssertEqual(a.items[two.id]?.note,"编辑后")
+        var invalid = try samplePassage()
+        invalid.start = invalid.end
+        XCTAssertThrowsError(try a.save(invalid))
+        a.delete(two.id)
+        let payload = String(decoding:try JSONEncoder().encode(a),as:UTF8.self)
+        XCTAssertFalse(payload.contains("编辑后"))
+        XCTAssertFalse(payload.contains("靠岸"))
+    }
+    func testNotebookSeparateDAVSpace() async throws {
+        let passage = try samplePassage()
+        var notes = Notebook()
+        try notes.save(passage)
+        let mock = Mock(["","<multistatus xmlns='DAV:'/>",""])
+        let peer = try await DAV(credentials,http:mock).sync(notes,device:UUID())
+        XCTAssertEqual(peer,notes)
+        XCTAssertTrue(mock.requests.allSatisfy { $0.url!.path.hasPrefix("/dav/ShiyueNotes") })
+        let encoded = try XCTUnwrap(mock.requests.last?.httpBody)
+        XCTAssertEqual(try JSONDecoder().decode(Notebook.self,from:encoded),notes)
+        var shelf = Shelf()
+        shelf.notebook = notes
+        shelf.cloud.entries[passage.bookID,default:Reading()].toggle(passage.start)
+        let data = String(decoding:try JSONEncoder().encode(shelf.cloud),as:UTF8.self)
+        XCTAssertFalse(data.contains("靠岸"))
+        XCTAssertFalse(data.contains("渡口"))
+    }
+    func testLegacyMigrationAndNewBackup() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:dir) }
+        let old = try LibraryDB(at:dir.appendingPathComponent("old.sqlite"))
+        let other = try LibraryDB(at:dir.appendingPathComponent("new.sqlite"))
+        let imported = try BookImporter.parse(Data("小船🌊靠岸。\n灯火如星。".utf8),name:"渡口.txt")
+        var legacy = Shelf()
+        legacy.books = [imported.book]
+        legacy.typography.setFonts(["@system","@ping"])
+        legacy.cloud.entries[imported.book.id,default:Reading()].toggle(Place())
+        legacy.seconds["2025-05-02"] = 450
+        let bytes = try JSONEncoder().encode(legacy)
+        XCTAssertFalse(String(decoding:bytes,as:UTF8.self).contains("annotations"))
+        let decoded = try JSONDecoder().decode(Shelf.self,from:bytes)
+        XCTAssertTrue(decoded.notebook.items.isEmpty)
+        try old.add(imported,to:legacy)
+        let file = dir.appendingPathComponent("old.shiyue")
+        try old.backup(to:file)
+        var updated = try other.restore(from:file)
+        XCTAssertEqual(updated.typography.orderedFonts,["@system","@ping"])
+        XCTAssertEqual(updated.cloud,legacy.cloud)
+        XCTAssertEqual(updated.seconds,legacy.seconds)
+        let item = try samplePassage()
+        try updated.notebook.save(item)
+        updated.timeByBook[item.bookID] = 123
+        updated.typography.mode = .spread
+        try other.save(updated)
+        let modern = dir.appendingPathComponent("modern.shiyue")
+        try other.backup(to:modern)
+        var restored = try old.restore(from:modern)
+        XCTAssertEqual(restored.notebook,updated.notebook)
+        XCTAssertEqual(restored.timeByBook[item.bookID],123)
+        XCTAssertEqual(restored.typography.mode,.spread)
+        restored.notebook.delete(item.id)
+        try old.save(restored)
+        XCTAssertTrue(try old.restore(from:modern).notebook.items.isEmpty)
+    }
+    func testReadingAcrossMidnight() throws {
+        let today = Calendar.current.startOfDay(for:Date())
+        var shelf = Shelf()
+        let key = try samplePassage().bookID
+        shelf.record(key,from:today.addingTimeInterval(-21),to:today.addingTimeInterval(12))
+        XCTAssertEqual(shelf.seconds[Shelf.day(today.addingTimeInterval(-1))],21)
+        XCTAssertEqual(shelf.seconds[Shelf.day(today)],12)
+        XCTAssertEqual(shelf.streak(through:today),2)
+        XCTAssertEqual(shelf.timeByBook[key],33)
+        shelf.record(key,from:today,to:today.addingTimeInterval(7200))
+        XCTAssertEqual(shelf.timeByBook[key],1833)
+        try shelf.validate()
+    }
+    func testSpeechChunksReconstructOriginal() {
+        let words = String(repeating:"文",count:179) + "👨‍👩‍👧‍👦行。下一段！\n尚有山河。"
+        let body = words as NSString
+        var cursor = 0, result = ""
+        while cursor < body.length {
+            let part = NarrationSlice.next(in:body,from:cursor)
+            XCTAssertEqual(part.location,cursor)
+            guard part.length > 0 else { XCTFail("朗读没有前进"); break }
+            result += body.substring(with:part)
+            cursor = NSMaxRange(part)
+        }
+        XCTAssertEqual(words,result)
+    }
+}

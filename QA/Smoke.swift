@@ -61,7 +61,7 @@ final class Smoke: XCTestCase {
         capture("05-Type")
         try tap("完成")
         try tap("退出阅读")
-        try tap("设置")
+        try tap("我的")
         capture("06-Settings")
         try tap("备份与恢复")
         try tap("保存备份到本机")
@@ -189,7 +189,7 @@ final class Smoke: XCTestCase {
         XCTAssertTrue(app.staticTexts["清晨"].waitForExistence(timeout:10))
         shot("10-ImportedEPUB")
         try press("退出阅读")
-        try press("设置")
+        try press("我的")
         try press("备份与恢复")
         try press("保存备份到本机")
         try press("保存")
@@ -214,7 +214,7 @@ final class Smoke: XCTestCase {
         app.launch()
         let later = app.buttons["稍后"].firstMatch
         if !later.waitForExistence(timeout:27) {
-            app.tabBars.buttons["设置"].firstMatch.tap()
+            app.tabBars.buttons["我的"].firstMatch.tap()
             app.buttons["检查更新"].firstMatch.tap()
             let failed = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "检查失败")).firstMatch
             if failed.waitForExistence(timeout:3) { throw XCTSkip(failed.label) }
@@ -229,7 +229,7 @@ final class Smoke: XCTestCase {
         add(shot)
         later.tap()
         XCTAssertTrue(later.waitForNonExistence(timeout:5))
-        app.tabBars.buttons["设置"].firstMatch.tap()
+        app.tabBars.buttons["我的"].firstMatch.tap()
         let updates = app.buttons["检查更新"].firstMatch
         XCTAssertTrue(updates.waitForExistence(timeout:8))
         updates.tap()
@@ -238,5 +238,78 @@ final class Smoke: XCTestCase {
         check.tap()
         XCTAssertTrue(later.waitForExistence(timeout:22))
         later.tap()
+    }
+}
+
+extension Smoke {
+    func testTabletReading() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages","(zh-Hans)","-AppleLocale","zh_CN","-autoUpdates","NO"]
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        app.launch()
+        func capture(_ title:String) {
+            Thread.sleep(forTimeInterval:0.8)
+            let shot = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+            shot.name = title
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        func press(_ name:String) throws {
+            let element = app.buttons[name].firstMatch
+            guard element.waitForExistence(timeout:15) else {
+                capture("missing-" + name)
+                print(app.debugDescription.prefix(6000))
+                throw NSError(domain:"Missing button " + name,code:2)
+            }
+            element.tap()
+        }
+        func page(_ i:Int) -> XCUIElement {
+            app.descendants(matching:.any).matching(identifier:"reader.page.\(i)").firstMatch
+        }
+        try press("导入书籍")
+        try press("local.inbox")
+        try press("返回书库")
+        let book = app.buttons.matching(NSPredicate(format:"label CONTAINS '海边札记'")).firstMatch
+        XCTAssertTrue(book.waitForExistence(timeout:15))
+        book.tap()
+        try press("排版")
+        try press("杏白")
+        try press("完成")
+        XCTAssertTrue(page(0).waitForExistence(timeout:12))
+        capture("iPad-Portrait")
+        XCTAssertFalse(page(1).exists)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(page(1).waitForExistence(timeout:12))
+        capture("iPad-Spread")
+        XCTAssertLessThan(page(0).frame.maxX,page(1).frame.minX)
+        try press("下一页")
+        XCTAssertTrue(page(2).waitForExistence(timeout:10))
+        try press("上一页")
+        XCTAssertTrue(page(0).waitForExistence(timeout:10))
+        try press("本书摘抄")
+        capture("iPad-Sidebar")
+        XCTAssertTrue(app.buttons["收起摘抄"].waitForExistence(timeout:12))
+        XCTAssertFalse(page(1).exists)
+        try press("收起摘抄")
+        XCTAssertTrue(page(1).waitForExistence(timeout:10))
+        page(0).coordinate(withNormalizedOffset:CGVector(dx:0.4,dy:0.29)).press(forDuration:1.15)
+        capture("iPad-Selection")
+        let save = app.descendants(matching:.any).matching(NSPredicate(format:"label == '摘抄' AND (elementType == %d OR elementType == %d)",XCUIElement.ElementType.button.rawValue, XCUIElement.ElementType.menuItem.rawValue)).firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout:10))
+        save.tap()
+        try press("本书摘抄")
+        XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
+        capture("iPad-Saved")
+        try press("收起摘抄")
+        try press("语音朗读")
+        XCTAssertTrue(app.buttons["从当前位置朗读"].waitForExistence(timeout:12))
+        capture("iPad-Narrate")
+        try press("完成")
+        try press("退出阅读")
+        try press("摘抄")
+        XCTAssertTrue(app.buttons["摘抄操作"].firstMatch.waitForExistence(timeout:10))
+        capture("iPad-Notebook")
     }
 }
