@@ -25,8 +25,8 @@ struct AppVersion: Comparable, Equatable {
     var tag: String { "v\(label)-b\(build)" }
     static var current: Self {
         let info = Bundle.main.infoDictionary ?? [:]
-        return Self(info["CFBundleShortVersionString"] as? String ?? "1.0.0",
-                    build: Int(info["CFBundleVersion"] as? String ?? "") ?? 1) ?? Self("1.0.0", build: 1)!
+        return Self(info["CFBundleShortVersionString"] as? String ?? "1.1.0",
+                    build: Int(info["CFBundleVersion"] as? String ?? "") ?? 1) ?? Self("1.1.0", build: 1)!
     }
 }
 
